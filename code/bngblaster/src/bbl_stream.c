@@ -2421,6 +2421,10 @@ bbl_stream_select_io_lag(bbl_stream_s *stream)
     io_handle_s *io_iter;
 
     stream->tx_flags |= STREAM_FLAG_LAG;
+    if(lag->tx_threads) {
+        /* Streams can be moved to any member. */
+        stream->tx_flags |= STREAM_FLAG_THREADED;
+    }
     stream->lag_next = lag->stream_head;
     lag->stream_head = stream;
     lag->stream_count++;
@@ -2436,17 +2440,19 @@ bbl_stream_select_io_lag(bbl_stream_s *stream)
             stream->config->name, lag->interface->name);
         return;
     }
-    /* Without LACP enabled, select the active member interface with
-     * lowest PPS. Without active members, the stream is distributed by
-     * bbl_lag_select once a member link is up. */
+    /* Without LACP enabled, select the TX IO handle (thread) of the
+     * active member interfaces with lowest PPS. Without active members,
+     * the stream is distributed by bbl_lag_select once a member link
+     * is up. */
     if(!lag->active_count) {
         return;
     }
     io = lag->active_list[0]->interface->io.tx;
-    for(uint8_t i = 1; i < lag->active_count; i++) {
-        io_iter = lag->active_list[i]->interface->io.tx;
-        if(io_iter->stream_pps < io->stream_pps) {
-            io = io_iter;
+    for(uint8_t i = 0; i < lag->active_count; i++) {
+        for(io_iter = lag->active_list[i]->interface->io.tx; io_iter; io_iter = io_iter->next) {
+            if(io_iter->stream_pps < io->stream_pps) {
+                io = io_iter;
+            }
         }
     }
     io_stream_add(io, stream);
@@ -3746,6 +3752,10 @@ bbl_stream_json(bbl_stream_s *stream, bool debug)
         json_object_set_new(root, "debug-nat", json_boolean(stream->tx_flags & STREAM_FLAG_NAT));
         json_object_set_new(root, "debug-reset", json_boolean(stream->reset));
         json_object_set_new(root, "debug-lag", json_boolean(stream->tx_flags & STREAM_FLAG_LAG));
+        if(io) {
+            json_object_set_new(root, "debug-tx-io-id", json_integer(io->id));
+            json_object_set_new(root, "debug-tx-io-thread", json_boolean(io->thread != NULL));
+        }
         json_object_set_new(root, "debug-tx-pps-config", json_real(stream->pps));
         json_object_set_new(root, "debug-tx-packets-real", json_integer(stream->tx_packets));
         json_object_set_new(root, "debug-max-packets", json_integer(stream->max_packets));

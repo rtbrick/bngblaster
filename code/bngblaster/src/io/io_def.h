@@ -70,6 +70,10 @@ typedef struct io_handle_ {
     struct sockaddr_ll addr;
 
     volatile bool update_streams;
+    /* Pause handshake between the main thread (pause) and the thread
+     * owning this IO (paused), see io_stream_pause(). */
+    volatile bool pause;
+    volatile bool paused;
 
 #ifdef BNGBLASTER_DPDK
     struct rte_mempool *mbuf_pool;

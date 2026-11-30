@@ -150,23 +150,91 @@ bbl_lag_lacp_send(bbl_lag_member_s *member)
     }
 }
 
+/* TX IO handle of the member with the lowest stream rate,
+ * which balances streams over the TX threads of the member. */
+static io_handle_s *
+bbl_lag_member_tx_io(bbl_lag_member_s *member)
+{
+    io_handle_s *io = member->interface->io.tx;
+    io_handle_s *io_iter = io->next;
+    while(io_iter) {
+        if(io_iter->stream_pps < io->stream_pps) {
+            io = io_iter;
+        }
+        io_iter = io_iter->next;
+    }
+    return io;
+}
+
+/**
+ * bbl_lag_distribute
+ *
+ * @brief Distribute all streams of the LAG over the TX IO handles
+ * of the active members. The TX threads of all members are paused
+ * meanwhile, as their stream lists are changed by the main thread.
+ *
+ * @param lag LAG
+ * @param up distribute streams if true, otherwise remove only
+ */
 static void
-bbl_lag_select(bbl_lag_s *lag)
+bbl_lag_distribute(bbl_lag_s *lag, bool up)
 {
     bbl_lag_member_s *member;
     bbl_stream_s *stream;
     io_handle_s *io;
+    uint8_t key;
+
+    CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
+        for(io = member->interface->io.tx; io; io = io->next) {
+            io_stream_pause(io);
+        }
+    }
+    CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
+        for(io = member->interface->io.tx; io; io = io->next) {
+            io_stream_pause_wait(io);
+            io_stream_clear(io);
+        }
+    }
+    if(up) {
+        stream = lag->stream_head;
+        while(stream) {
+            key = rand() % lag->active_count;
+            io_stream_add(bbl_lag_member_tx_io(lag->active_list[key]), stream);
+            stream = stream->lag_next;
+        }
+        for(key = 0; key < lag->active_count; key++) {
+            for(io = lag->active_list[key]->interface->io.tx; io; io = io->next) {
+                io_stream_smear(io);
+            }
+        }
+    }
+    CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
+        for(io = member->interface->io.tx; io; io = io->next) {
+            io_stream_resume(io);
+        }
+    }
+}
+
+static void
+bbl_lag_select(bbl_lag_s *lag)
+{
+    bbl_lag_member_s *member;
 
     uint8_t active_count = 0;
     uint8_t selected_count = 0;
     uint8_t actor_state;
-    uint8_t key;
     bbl_lag_member_s *selected = NULL;
 
-    CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
-        io = member->interface->io.tx;
-        io_stream_clear(io);
+    /* Streams are distributed again only if the active
+     * members change, which moves streams between members. */
+    bbl_lag_member_s *active_list[LAG_MEMBER_ACTIVE_MAX];
+    uint8_t active_count_old = lag->active_count;
+    bool up_old = lag->interface->state == INTERFACE_UP;
+    bool up;
 
+    memcpy(active_list, lag->active_list, sizeof(active_list));
+
+    CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
         member->primary = false;
         if(member->interface->state != INTERFACE_DISABLED && member->interface->link_down) {
             /* Physical link down (DPDK link state). */
@@ -232,25 +300,17 @@ bbl_lag_select(bbl_lag_s *lag)
     }
 
     /* Update LAG state */
-    if(active_count && 
-       active_count >= lag->config->lacp_min_active_links) {
+    lag->active_count = active_count;
+    up = active_count && active_count >= lag->config->lacp_min_active_links;
+    if(up) {
         bbl_lag_update_state(lag, INTERFACE_UP);
-        /* Distribute streams */
-        stream = lag->stream_head;
-        while(stream) {
-            key = rand() % active_count;
-            io = lag->active_list[key]->interface->io.tx;
-            io_stream_add(io, stream);
-            stream = stream->lag_next;
-        }
-        for(key=0; key <active_count; key++) {
-            io = lag->active_list[key]->interface->io.tx;
-            io_stream_smear(io);
-        }
     } else {
         bbl_lag_update_state(lag, INTERFACE_DOWN);
     }
-    lag->active_count = active_count;
+    if(up != up_old || (up && (active_count != active_count_old ||
+       memcmp(active_list, lag->active_list, active_count * sizeof(bbl_lag_member_s*)) != 0))) {
+        bbl_lag_distribute(lag, up);
+    }
 }
 
 /* The periodic rate is selected by the timeout of the partner
@@ -353,9 +413,7 @@ bbl_lag_interface_add(bbl_interface_s *interface, bbl_link_config_s *link_config
             return false;
         }
         if(link_config->tx_threads) {
-            LOG(ERROR, "Failed to add link %s to lag-interface %s (TX threads not allowed for LAG interfaces)\n", 
-                link_config->interface, link_config->lag_interface);
-            return false;
+            lag->tx_threads = true;
         }
         CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
             members++;
@@ -623,10 +681,23 @@ bbl_lag_json(bbl_lag_s *lag)
 {
     bbl_lag_member_s *member;
     json_t *jobj_lag, *jobj_member, *jobj_lacp, *jobj_array;
+    io_handle_s *io;
+    uint64_t tx_packets;
+    uint32_t stream_count;
+    double stream_pps;
 
     jobj_array = json_array();
 
     CIRCLEQ_FOREACH(member, &lag->lag_member_qhead, lag_member_qnode) {
+        /* Sum over all TX handles (TX threads). */
+        tx_packets = 0;
+        stream_count = 0;
+        stream_pps = 0;
+        for(io = member->interface->io.tx; io; io = io->next) {
+            tx_packets += io->stats.packets;
+            stream_count += io->stream_count;
+            stream_pps += io->stream_pps;
+        }
         if(member->lacp_state) {
             jobj_lacp = json_pack("{si si si ss* si si si si si ss* si si si si si }",
                 "bpdu-rx", member->stats.lacp_rx,
@@ -653,9 +724,9 @@ bbl_lag_json(bbl_lag_s *lag)
             "state", interface_state_string(member->interface->state),
             "state-transitions", member->interface->state_transitions,
             "packets-rx", (json_int_t)bbl_lag_member_rx_packets(member),
-            "packets-tx", (json_int_t)member->interface->io.tx->stats.packets,
-            "stream-count", member->interface->io.tx->stream_count,
-            "stream-pps", bbl_round(member->interface->io.tx->stream_pps, 100),
+            "packets-tx", (json_int_t)tx_packets,
+            "stream-count", stream_count,
+            "stream-pps", bbl_round(stream_pps, 100),
             "lacp-state", lacp_state_string(member->lacp_state),
             "lacp", jobj_lacp);
         if(jobj_member) {

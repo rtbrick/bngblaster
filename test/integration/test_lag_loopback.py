@@ -37,7 +37,7 @@ def lol():
     return {member: "lol%d%s" % (n, member) for member in ("A1", "A2", "B1", "B2")}
 
 
-def lag_config(lol, rx_threads, lacp, max_active_links=None):
+def lag_config(lol, rx_threads, lacp, max_active_links=None, tx_threads=0, streams=STREAMS, pps=100):
     links = [
         {"interface": lol["A1"], "loopback-peer": lol["B1"], "lag-interface": "lagA"},
         {"interface": lol["A2"], "loopback-peer": lol["B2"], "lag-interface": "lagA"},
@@ -45,9 +45,11 @@ def lag_config(lol, rx_threads, lacp, max_active_links=None):
         {"interface": lol["B2"], "lag-interface": "lagB"}
     ]
     if rx_threads:
-        # TX threads are not supported for LAG members.
         for link in links:
-            link.update({"rx-threads": 1, "rx-auto-cpuset": True})
+            link.update({"rx-threads": rx_threads, "rx-auto-cpuset": True})
+    if tx_threads:
+        for link in links:
+            link.update({"tx-threads": tx_threads})
     return {
         "interfaces": {
             "io-mode": "loopback",
@@ -63,10 +65,10 @@ def lag_config(lol, rx_threads, lacp, max_active_links=None):
         "traffic": {"autostart": True},
         "streams": [
             {"name": "A", "type": "ipv4", "direction": "downstream", "network-interface": "lagA",
-             "destination-ipv4-address": "10.0.0.2", "count": STREAMS, "pps": 100,
+             "destination-ipv4-address": "10.0.0.2", "count": streams, "pps": pps,
              "source-port": 10000, "source-port-step": 1},
             {"name": "B", "type": "ipv4", "direction": "downstream", "network-interface": "lagB",
-             "destination-ipv4-address": "10.0.0.1", "count": STREAMS, "pps": 100,
+             "destination-ipv4-address": "10.0.0.1", "count": streams, "pps": pps,
              "source-port": 10000, "source-port-step": 1}
         ]
     }
@@ -80,9 +82,11 @@ def lags_up(instance):
 
 
 @pytest.mark.parametrize("lacp", [False, True], ids=["static", "lacp"])
-@pytest.mark.parametrize("rx_threads", [False, True], ids=["main-loop", "rx-threads"])
-def test_lag_traffic(lol, tmp_path, processes, rx_threads, lacp):
-    instance = BngBlaster(Host(), tmp_path, "bbl").start(lag_config(lol, rx_threads, lacp))
+@pytest.mark.parametrize("rx_threads,tx_threads", [(0, 0), (1, 0), (0, 2), (1, 2)],
+                         ids=["main-loop", "rx-threads", "tx-threads", "rx-tx-threads"])
+def test_lag_traffic(lol, tmp_path, processes, rx_threads, tx_threads, lacp):
+    instance = BngBlaster(Host(), tmp_path, "bbl").start(
+        lag_config(lol, rx_threads, lacp, tx_threads=tx_threads))
     processes.append(instance)
     # LACP converges within a few PDUs, as state changes are sent immediately.
     wait_until(lambda: lags_up(instance), 5, 0.1, message="LAG interfaces up")
@@ -101,6 +105,66 @@ def test_lag_traffic(lol, tmp_path, processes, rx_threads, lacp):
     assert instance.terminate(EXIT_TIMEOUT) == 0
     for interface in instance.report()["report"]["network-interfaces"]:
         assert interface["rx-stream-packets-loss"] == 0, interface
+
+
+def stream_tx(instance):
+    return {s["flow-id"]: s for s in instance.ctrl("stream-summary")["stream-summary"]}
+
+
+def stream_io(instance, flow_id):
+    """TX member and TX IO handle (thread) of a LAG stream."""
+    info = instance.ctrl("stream-info", **{"flow-id": flow_id, "debug": True})["stream-info"]
+    return info.get("lag-member-interface"), info.get("debug-tx-io-id"), info.get("debug-tx-io-thread")
+
+
+def check_lag_streams(instance, streams, pps):
+    """All streams of both LAG interfaces are assigned to exactly one TX IO
+    handle of an active member and are sent with their configured rate."""
+    for lag in instance.ctrl("lag-info")["lag-info"]:
+        assert lag["state"] == "Up", lag
+        assert lag["stream-count"] == streams, lag
+        assert sum(m["stream-count"] for m in lag["members"]) == streams, lag
+        assert all(m["state"] == "Up" or m["stream-count"] == 0 for m in lag["members"]), lag
+    before = stream_tx(instance)
+    start = time.monotonic()
+    time.sleep(2)
+    after = stream_tx(instance)
+    elapsed = time.monotonic() - start
+    for flow_id, stream in after.items():
+        sent = stream["tx-packets"] - before[flow_id]["tx-packets"]
+        # Neither lost (not sent) nor duplicated (sent twice) streams.
+        assert 0.7 * pps * elapsed < sent < 1.3 * pps * elapsed, (stream, sent, elapsed)
+
+
+@pytest.mark.parametrize("lacp", [False, True], ids=["static", "lacp"])
+def test_lag_tx_threads_flap(lol, tmp_path, processes, lacp):
+    """The streams of a LAG are moved between the TX threads of the members
+    on every member change, while the TX threads are sending. Members of
+    lagA are flapped quickly, which must neither lose nor duplicate streams
+    of the TX threads, and streams are spread over all TX threads."""
+    streams, pps = 100, 1000
+    config = lag_config(lol, 1, lacp, tx_threads=2, streams=streams, pps=pps)
+    instance = BngBlaster(Host(), tmp_path, "bbl").start(config)
+    processes.append(instance)
+    wait_until(lambda: lags_up(instance), 5, 0.1, message="LAG interfaces up")
+    wait_until(lambda: all(s["tx-packets"] > 0 for s in stream_tx(instance).values()), 10,
+               message="all streams sending")
+
+    for _ in range(50):
+        for member in (lol["A1"], lol["A2"]):
+            assert instance.ctrl("interface-disable", interface=member)["code"] == 200
+            time.sleep(0.005)
+            assert instance.ctrl("interface-enable", interface=member)["code"] == 200
+            time.sleep(0.005)
+    assert instance.alive()
+    wait_until(lambda: lags_up(instance), 10, 0.1, message="LAG interfaces up after flapping")
+    check_lag_streams(instance, streams, pps)
+
+    # Streams are spread over both TX threads of both members.
+    used = {stream_io(instance, flow_id) for flow_id, s in stream_tx(instance).items()
+            if s["interface"] == "lagA"}
+    assert used == {(m, i, True) for m in (lol["A1"], lol["A2"]) for i in (0, 1)}, used
+    assert instance.terminate(EXIT_TIMEOUT) == 0
 
 
 IN_SYNC = 0x08

@@ -945,7 +945,9 @@ bbl_a10nsp_dynamic(bbl_a10nsp_interface_s *interface,
     while(stream) {
         if(stream->direction == BBL_DIRECTION_DOWN && stream->tx_flags & STREAM_FLAG_A10NSP &&
            stream->tx_a10nsp_interface != interface) {
-            if((stream->tx_flags & STREAM_FLAG_THREADED) || (interface->interface && interface->interface->io.tx && interface->interface->io.tx->thread)) {
+            if((stream->tx_flags & STREAM_FLAG_THREADED) ||
+               (interface->interface && interface->interface->io.tx && interface->interface->io.tx->thread) ||
+               (interface->interface && interface->interface->lag && interface->interface->lag->tx_threads)) {
                 LOG(ERROR, "A10NSP (ID: %u) Failed to change TX interface of stream %u from %s to %s\n",
                     session->session_id, stream->flow_id, stream->tx_a10nsp_interface->name, interface->name);
             } else {

@@ -38,7 +38,3 @@
 |                                   | | as the session monkey (sessions->monkey-autostart).                |
 |                                   | | Default: false                                                     |
 +-----------------------------------+----------------------------------------------------------------------+
-
-.. note::
-
-    Multithreaded TX is not supported for LAG member interfaces!

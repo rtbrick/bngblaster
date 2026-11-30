@@ -137,8 +137,13 @@ Link Aggregation (LAG)
 The BNG Blaster supports link aggregation (LAG) with and without
 LACP. The created LAG interface can be used as the parent interface link
 for all kinds of interface functions. The member links support RX threads
-(``rx-threads``) but no TX threads, so ``tx-threads`` must not be configured
-for LAG members.
+(``rx-threads``) and TX threads (``tx-threads``) with all I/O modes.
+
+The traffic streams of a LAG interface are distributed over the active member
+links and, with TX threads, over the TX threads of each member link. If the
+active member links change, the streams are distributed again, while the TX
+threads of the member links pause for this moment. Control traffic of the
+LAG interface is sent over the first active member link.
 
 With LACP, a member link starts collecting once the partner is in sync and
 distributing (state ``Up``) once the partner collects as well, as defined

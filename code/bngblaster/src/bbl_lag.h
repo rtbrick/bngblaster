@@ -29,6 +29,7 @@ typedef struct bbl_lag_
     bbl_lag_member_s *active_list[LAG_MEMBER_ACTIVE_MAX];
     bbl_stream_s *stream_head;
     uint32_t stream_count;
+    bool tx_threads; /* any member with TX threads */
 
     struct timer_ *monkey_timer;
 

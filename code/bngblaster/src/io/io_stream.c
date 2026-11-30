@@ -164,10 +164,66 @@ io_stream_smear_all()
     }
 }
 
+/* The IO thread is running and must be paused
+ * before the main thread changes its streams. */
+static bool
+io_stream_thread_running(io_handle_s *io)
+{
+    io_thread_s *thread = io->thread;
+    return thread && thread->started && thread->active && !thread->stopped;
+}
+
+/**
+ * io_stream_pause
+ *
+ * @brief Request the thread owning the IO handle to pause, which
+ * allows the main thread to change the streams of this IO handle
+ * (e.g. LAG member selection) until io_stream_resume. The request
+ * is handled with the update_streams check of the IO loop, so that
+ * there is no extra cost per loop. IO handles of the main thread or
+ * threads not running are not paused. Pause all IO handles first and
+ * wait for them with io_stream_pause_wait, so that they pause in
+ * parallel.
+ *
+ * @param io IO handle
+ */
+void
+io_stream_pause(io_handle_s *io)
+{
+    if(!io_stream_thread_running(io)) {
+        return;
+    }
+    /* Wait until the thread has left the previous pause. */
+    while(__atomic_load_n(&io->paused, __ATOMIC_ACQUIRE) && io_stream_thread_running(io)) {
+        sched_yield();
+    }
+    __atomic_store_n(&io->pause, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&io->update_streams, true, __ATOMIC_RELEASE);
+}
+
+void
+io_stream_pause_wait(io_handle_s *io)
+{
+    if(!__atomic_load_n(&io->pause, __ATOMIC_RELAXED)) {
+        return;
+    }
+    while(!__atomic_load_n(&io->paused, __ATOMIC_ACQUIRE) && io_stream_thread_running(io)) {
+        sched_yield();
+    }
+}
+
+void
+io_stream_resume(io_handle_s *io)
+{
+    if(__atomic_load_n(&io->pause, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&io->pause, false, __ATOMIC_RELEASE);
+    }
+}
+
 void
 io_stream_update_pps(io_handle_s *io)
 {
-    io_bucket_s *io_bucket = io->bucket_head;
+    io_bucket_s *io_bucket;
     bbl_stream_s *stream;
     bbl_stream_s *stream_next;
     bbl_stream_s *stream_prev;
@@ -176,9 +232,22 @@ io_stream_update_pps(io_handle_s *io)
     io_bucket_s *bucket_next;
 
     /* Clear the request before the walk, so that a request for a
-     * stream already passed is handled with the next call. */
-    __atomic_store_n(&io->update_streams, false, __ATOMIC_RELAXED);
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+     * stream already passed is handled with the next call. The
+     * exchange synchronizes with the request, so that a pause
+     * requested before is seen below. */
+    (void)__atomic_exchange_n(&io->update_streams, false, __ATOMIC_ACQ_REL);
+
+    if(unlikely(__atomic_load_n(&io->pause, __ATOMIC_ACQUIRE))) {
+        /* The main thread changes the streams of this IO
+         * handle until the pause is released. */
+        __atomic_store_n(&io->paused, true, __ATOMIC_RELEASE);
+        while(__atomic_load_n(&io->pause, __ATOMIC_ACQUIRE)) {
+            sched_yield();
+        }
+        __atomic_store_n(&io->paused, false, __ATOMIC_RELEASE);
+    }
+
+    io_bucket = io->bucket_head;
 
     /* Unlink all updated streams first and add them back after
      * the walk, as adding a stream to the bucket being walked
