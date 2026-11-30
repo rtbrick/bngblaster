@@ -34,6 +34,11 @@ typedef struct bbl_interface_
     bbl_network_interface_s *network;
     bbl_a10nsp_interface_s *a10nsp;
 
+    /* Network interfaces sharing an outer VLAN (different inner VLAN)
+     * by outer and inner VLAN, only allocated if needed. Their outer
+     * VLAN entry in network_vlan is empty, see bbl_rx_network_interface. */
+    bbl_network_interface_s ***network_inner;
+
     /* Network interface VLAN lookup table. */
     bbl_network_interface_s *network_vlan[4096];
 

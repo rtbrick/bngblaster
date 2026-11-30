@@ -62,6 +62,25 @@ bbl_network_announce(bbl_network_interface_s *interface)
     }
 }
 
+/* Outer VLAN used by further network interfaces on the same interface. */
+static bool
+bbl_network_outer_vlan_shared(bbl_network_config_s *network_config)
+{
+    bbl_network_config_s *iter = g_ctx->config.network_config;
+
+    if(!network_config->vlan) {
+        return false;
+    }
+    while(iter) {
+        if(iter != network_config && iter->vlan == network_config->vlan &&
+           strcmp(iter->interface, network_config->interface) == 0) {
+            return true;
+        }
+        iter = iter->next;
+    }
+    return false;
+}
+
 /**
  * bbl_network_interfaces_add
  */
@@ -75,12 +94,21 @@ bbl_network_interfaces_add()
     isis_instance_s *isis;
     ldp_instance_s *ldp;
     bool result;
+    bool shared;
 
     char ifname[SUB_STR_LEN];
 
     while(network_config) {
+        /* Network interfaces sharing an outer VLAN are
+         * named and looked up by outer and inner VLAN. */
+        shared = bbl_network_outer_vlan_shared(network_config);
+
         /* Generate sub-interface name */
-        if(network_config->vlan) {
+        if(shared) {
+            snprintf(ifname, sizeof(ifname), "%s:%u:%u",
+                     network_config->interface, network_config->vlan,
+                     network_config->inner_vlan);
+        } else if(network_config->vlan) {
             snprintf(ifname, sizeof(ifname), "%s:%u", 
                      network_config->interface, network_config->vlan);
         } else {
@@ -101,6 +129,11 @@ bbl_network_interfaces_add()
             LOG(ERROR, "Failed to add network interface %s (untagged not allowed on access interfaces)\n", ifname);
             return false;
         }
+        if(shared && network_config->inner_vlan == 0) {
+            LOG(ERROR, "Failed to add network interface %s (outer VLAN %u is shared, inner VLAN required)\n",
+                ifname, network_config->vlan);
+            return false;
+        }
         if(interface->network_vlan[network_config->vlan]) {
             LOG(ERROR, "Failed to add network interface %s (outer VLAN must be unique)\n", ifname);
             return false;
@@ -109,17 +142,43 @@ bbl_network_interfaces_add()
         network_interface = calloc(1, sizeof(bbl_network_interface_s));
         network_interface->next = interface->network;
         interface->network = network_interface;
-        interface->network_vlan[network_config->vlan] = network_interface;
+        if(shared) {
+            if(!interface->network_inner) {
+                interface->network_inner = calloc(4096, sizeof(bbl_network_interface_s**));
+            }
+            if(!interface->network_inner[network_config->vlan]) {
+                interface->network_inner[network_config->vlan] = calloc(4096, sizeof(bbl_network_interface_s*));
+            }
+            interface->network_inner[network_config->vlan][network_config->inner_vlan] = network_interface;
+        } else {
+            interface->network_vlan[network_config->vlan] = network_interface;
+        }
         network_config->network_interface = network_interface;
 
         CIRCLEQ_INSERT_TAIL(&g_ctx->network_interface_qhead, network_interface, network_interface_qnode);
 
         /* Init interface */
         network_interface->name = strdup(ifname);
+        if(!shared && network_config->inner_vlan) {
+            /* Double-tagged with unique outer VLAN, named <link>:<outer>
+             * as before, but also referenced by <link>:<outer>:<inner>. */
+            snprintf(ifname, sizeof(ifname), "%s:%u:%u", 
+                     network_config->interface, network_config->vlan,
+                     network_config->inner_vlan);
+            network_interface->alias = strdup(ifname);
+        }
         network_interface->interface = interface;
         network_interface->ifindex = interface->ifindex;
-        network_interface->vlindex = interface->ifindex << 12;
-        network_interface->vlindex |= network_config->vlan;
+        if(shared) {
+            /* Unique per outer and inner VLAN (IS-IS extended circuit ID),
+             * the high bit separates it from the other format. */
+            network_interface->vlindex = 0x80000000 | (interface->ifindex & 0x7f) << 24;
+            network_interface->vlindex |= network_config->vlan << 12;
+            network_interface->vlindex |= network_config->inner_vlan;
+        } else {
+            network_interface->vlindex = interface->ifindex << 12;
+            network_interface->vlindex |= network_config->vlan;
+        }
 
         /* Init TXQ */
         network_interface->txq = bbl_txq_alloc(BBL_TXQ_DEFAULT_SIZE);
@@ -317,10 +376,28 @@ bbl_network_interfaces_add()
 }
 
 /**
+ * bbl_network_interface_name_match
+ *
+ * @brief Match the network interface name or alias
+ * (<link>:<outer>:<inner> of a double-tagged network
+ * interface with unique outer VLAN).
+ *
+ * @param interface network interface
+ * @param name interface name
+ * @return true if matching
+ */
+bool
+bbl_network_interface_name_match(bbl_network_interface_s *interface, const char *name)
+{
+    return strcmp(interface->name, name) == 0 ||
+           (interface->alias && strcmp(interface->alias, name) == 0);
+}
+
+/**
  * bbl_network_interface_get
  *
  * @brief This function returns the network interface
- * with the given name and VLAN or the first network 
+ * with the given name and VLAN or the first network
  * interface found if name is NULL.
  *
  * @param interface_name interface name
@@ -338,7 +415,7 @@ bbl_network_interface_get(char *interface_name)
             if(!interface_name) {
                 return network_interface;
             }
-            if(strcmp(network_interface->name, interface_name) == 0) {
+            if(bbl_network_interface_name_match(network_interface, interface_name)) {
                 return network_interface;
             }
             network_interface = network_interface->next;
@@ -764,7 +841,7 @@ bbl_network_ctrl_announce(int fd, uint32_t session_id __attribute__((unused)), j
     CIRCLEQ_FOREACH(interface, &g_ctx->interface_qhead, interface_qnode) {
         network_interface = interface->network;
         while(network_interface) {
-            if(!name || strcmp(name, network_interface->name) == 0) {
+            if(!name || bbl_network_interface_name_match(network_interface, name)) {
                 bbl_network_announce(network_interface);
                 found = true;
             }

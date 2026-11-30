@@ -532,7 +532,7 @@ bbl_icmp_client_network_interface_init(bbl_network_interface_s *network_interfac
 
     while(config) {
         if(config->network_interface && 
-           strcmp(config->network_interface, network_interface->name) == 0) {
+           bbl_network_interface_name_match(network_interface, config->network_interface)) {
             if(!bbl_icmp_client_add(config, network_interface, NULL)) {
                 return false;
             }

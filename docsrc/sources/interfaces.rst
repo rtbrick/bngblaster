@@ -308,13 +308,59 @@ in the configuration to distinguish between them.
     }
 
 
-Double-tagged or QinQ configurations for network interfaces are partially supported, 
-allowing for an additional inner VLAN and optional QinQ when an outer VLAN is already 
-in place. However, a key constraint remains: the outer VLAN must be unique for each link. 
-While you can configure VLAN pairs such as ``100:1`` and ``101:2``, you cannot assign 
-both ``100:1`` and ``100:2`` to the same link interface. Additionally, network interface 
-referencing continues to be based solely on the name and outer VLAN; for example, ``eth1`` 
-with outer VLAN ``200`` and inner VLAN ``1`` is still referenced as ``eth1:200``.
+Network interfaces can be double-tagged by an additional inner VLAN
+(``inner-vlan``), optionally with QinQ (``qinq``) for the outer VLAN.
+Multiple network interfaces on the same link can share an outer VLAN
+if each of them has a different inner VLAN, for example ``100:1`` and
+``100:2``. Such network interfaces are referenced by name, outer VLAN
+and inner VLAN, for example ``eth1:100:1`` and ``eth1:100:2``, and
+receive only traffic of their own inner VLAN. A network interface with
+a unique outer VLAN on its link is still named by link and outer VLAN,
+for example ``eth1`` with outer VLAN ``200`` and inner VLAN ``1`` as
+``eth1:200``, and receives traffic of this outer VLAN with any inner
+VLAN. It can be referenced as ``eth1:200:1`` as well, so that
+``<link>:<outer>:<inner>`` references any double-tagged network
+interface. An outer VLAN shared by multiple network interfaces can not
+be used by a single-tagged network interface on the same link.
+
+.. code-block:: json
+
+    {
+        "interfaces": {
+            "network": [
+                {
+                    "interface": "eth1",
+                    "address": "10.100.1.1/24",
+                    "gateway": "10.100.1.2",
+                    "vlan": 100,
+                    "inner-vlan": 1
+                },
+                {
+                    "interface": "eth1",
+                    "address": "10.100.2.1/24",
+                    "gateway": "10.100.2.2",
+                    "vlan": 100,
+                    "inner-vlan": 2
+                }
+            ]
+        },
+        "streams": [
+            {
+                "name": "S1",
+                "type": "ipv4",
+                "pps": 10,
+                "network-interface": "eth1:100:1",
+                "destination-ipv4-address": "10.100.1.2"
+            },
+            {
+                "name": "S2",
+                "type": "ipv4",
+                "pps": 10,
+                "network-interface": "eth1:100:2",
+                "destination-ipv4-address": "10.100.2.2"
+            }
+        ]
+    }
 
 Address Announcements
 """""""""""""""""""""

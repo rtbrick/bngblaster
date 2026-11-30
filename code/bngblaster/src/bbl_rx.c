@@ -99,6 +99,26 @@ bbl_rx_stream_a10nsp(bbl_a10nsp_interface_s *interface,
     return false;
 }
 
+/* Network interface by outer VLAN, or by outer and inner VLAN
+ * for network interfaces sharing an outer VLAN. The second
+ * lookup is done only if the outer VLAN lookup fails. */
+static inline bbl_network_interface_s *
+bbl_rx_network_interface(bbl_interface_s *interface,
+                         bbl_ethernet_header_s *eth)
+{
+    bbl_network_interface_s **network_inner;
+    bbl_network_interface_s *network_interface = interface->network_vlan[eth->vlan_outer];
+
+    if(likely(network_interface != NULL) || likely(interface->network_inner == NULL)) {
+        return network_interface;
+    }
+    network_inner = interface->network_inner[eth->vlan_outer];
+    if(network_inner) {
+        return network_inner[eth->vlan_inner];
+    }
+    return NULL;
+}
+
 /* Packet of a known unicast stream (not accepted by bbl_stream_rx). */
 static inline bool
 bbl_rx_stream_known(bbl_ethernet_header_s *eth)
@@ -128,7 +148,7 @@ bbl_rx_thread(bbl_interface_s *interface,
         if(bbl_rx_stream_a10nsp(interface->a10nsp, (bbl_ethernet_header_s*)eth->next)) return true;
         return bbl_rx_stream_known((bbl_ethernet_header_s*)eth->next);
     }
-    network_interface = interface->network_vlan[eth->vlan_outer];
+    network_interface = bbl_rx_network_interface(interface, eth);
     if(network_interface) {
         if(bbl_rx_stream_network(network_interface, eth)) return true;
     } else if(interface->access) {
@@ -189,7 +209,7 @@ bbl_rx_handler(bbl_interface_s *interface,
         return;
     }
 
-    network_interface = interface->network_vlan[eth->vlan_outer];
+    network_interface = bbl_rx_network_interface(interface, eth);
     if(network_interface) {
         if(!bbl_rx_stream_network(network_interface, eth)) {
             bbl_network_rx_handler(network_interface, eth);

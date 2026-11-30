@@ -154,7 +154,7 @@ bbl_http_server_init(bbl_network_interface_s *network_interface)
 
     bbl_http_server_config_s *config = g_ctx->config.http_server_config;
     while(config) {
-        if(strcmp(config->network_interface, network_interface->name) == 0) {
+        if(bbl_network_interface_name_match(network_interface, config->network_interface)) {
             if(!bbl_http_server_start(network_interface, config)) {
                 return false;
             }

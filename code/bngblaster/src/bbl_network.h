@@ -196,6 +196,10 @@ typedef struct bbl_network_interface_
      * that are ready and queued, awaiting transmission. */
     CIRCLEQ_HEAD(l2tp_tx_, bbl_l2tp_queue_ ) l2tp_tx_qhead;
 
+    /* Name <link>:<outer>:<inner> if not the interface name (config
+     * and control only, last to keep the layout of the members above). */
+    char *alias;
+
 } bbl_network_interface_s;
 
 bool
@@ -203,6 +207,9 @@ bbl_network_interfaces_add();
 
 bbl_network_interface_s*
 bbl_network_interface_get(char *interface_name);
+
+bool
+bbl_network_interface_name_match(bbl_network_interface_s *interface, const char *name);
 
 void
 bbl_network_rx_handler(bbl_network_interface_s *interface, 

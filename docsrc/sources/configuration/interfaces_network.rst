@@ -28,6 +28,8 @@
 +-----------------------------------+----------------------------------------------------------------------+
 | **inner-vlan**                    | | Network interface inner VLAN.                                      |
 | **inner-vlan**                    | | Requires **vlan**.                                                 |
+|                                   | | Network interfaces on the same link can share the outer **vlan**   |
+|                                   | | with different inner VLANs (:ref:`network-interface`).             |
 |                                   | | Default: 0 (single/untagged)                                       |
 +-----------------------------------+----------------------------------------------------------------------+
 | **qinq**                          | | Set outer VLAN ethertype to QinQ (0x88a8).                         |
