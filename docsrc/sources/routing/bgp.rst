@@ -204,8 +204,8 @@ but not limited to update messages.
     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 
 Those files can be created using the included BGP RAW update generator
-script ``bgpupdate`` or manually using libraries like scapy or converters
-from PCAP or MRT files. 
+script ``bgpupdate``, also from real routing tables in MRT files (see
+`MRT Files`_), or manually using libraries like scapy.
 
 The configured ``raw-update-file`` under the BGP session is loaded
 during BNG Blaster startup phase and sent as soon as the session is
@@ -281,8 +281,8 @@ streams for use with the BNG Blaster.
 .. code-block:: none
 
     $ bgpupdate --help
-    usage: bgpupdate [-h] [-a ASN] -n ADDRESS [-N N] [-p PREFIX] [-P N] [-m LABEL]
-                     [-M N] [-l LOCAL_PREF] [-f FILE] [-w] [-s STREAMS]
+    usage: bgpupdate [-h] [-a ASN] [-n ADDRESS] [-N N] [-p PREFIX] [-P N]
+                     [-m LABEL] [-M N] [-l LOCAL_PREF] [-f FILE] [-w] [-s STREAMS]
                      [--med MED] [--stream-tx-label LABEL]
                      [--stream-tx-inner-label LABEL] [--stream-rx-label LABEL]
                      [--stream-rx-label-num N] [--stream-pps N]
@@ -303,7 +303,14 @@ streams for use with the BNG Blaster.
                      [--evpn-prefix] [--router-mac MAC] [--l2vpn] [--ce-id ID]
                      [--label-block-offset N] [--label-block-size N]
                      [--encapsulation {ethernet-vlan,ethernet}]
-                     [--stream-l2vpn-rd RD] [--stream-l2vpn-ce-id ID]
+                     [--stream-l2vpn-rd RD] [--stream-l2vpn-ce-id ID] [--mrt FILE]
+                     [--mrt-list-peers] [--mrt-peer-index N]
+                     [--mrt-peer-ip ADDRESS] [--mrt-peer-asn ASN]
+                     [--mrt-afi {ipv4,ipv6,both}] [--mrt-next-hop-ipv6 ADDRESS]
+                     [--mrt-max-prefixes N] [--mrt-ipv4-max-length LEN]
+                     [--mrt-ipv6-max-length LEN]
+                     [--mrt-pack {attributes,adjacent,none}] [--mrt-skip-as-set]
+                     [--mrt-strip-communities] [--mrt-stream-num N]
 
     The BGP RAW update generator is a simple tool to generate BGP RAW update
     streams for use with the BNG Blaster.
@@ -313,7 +320,8 @@ streams for use with the BNG Blaster.
       -a ASN, --asn ASN     autonomous system number (repeat for an AS path of up
                             to 255 ASNs)
       -n ADDRESS, --next-hop-base ADDRESS
-                            next-hop base address (IPv4 or IPv6)
+                            next-hop base address (IPv4 or IPv6), required except
+                            with --mrt-list-peers
       -N N, --next-hop-num N
                             next-hop count
       -p PREFIX, --prefix-base PREFIX
@@ -429,6 +437,39 @@ streams for use with the BNG Blaster.
       --stream-l2vpn-ce-id ID
                             DUT CE ID
 
+    MRT (RFC 6396):
+      BGP updates with the routes of one peer in a TABLE_DUMP_V2 RIB dump (e.g.
+      RIPE RIS bview files), using the -n, -a, -l, --med, -f, -w, --end-of-rib,
+      --append, --pcap and stream options. The AS path of the peer is prepended
+      with -a, NEXT_HOP, LOCAL_PREF, MED and route reflection attributes are
+      replaced or removed.
+
+      --mrt FILE            MRT RIB dump (plain, gzip or bzip2)
+      --mrt-list-peers      list peers with IPv4 and IPv6 prefix count
+      --mrt-peer-index N    select peer by index
+      --mrt-peer-ip ADDRESS
+                            select peer by address
+      --mrt-peer-asn ASN    select peer by ASN
+      --mrt-afi {ipv4,ipv6,both}
+                            address families (default ipv4)
+      --mrt-next-hop-ipv6 ADDRESS
+                            IPv6 next-hop (default -n if IPv6)
+      --mrt-max-prefixes N  maximum prefix count
+      --mrt-ipv4-max-length LEN
+                            skip IPv4 prefixes longer than LEN
+      --mrt-ipv6-max-length LEN
+                            skip IPv6 prefixes longer than LEN
+      --mrt-pack {attributes,adjacent,none}
+                            pack prefixes with the same path attributes into
+                            updates (default), only adjacent prefixes of the dump
+                            with the same path attributes, or one prefix per
+                            update
+      --mrt-skip-as-set     skip routes with AS_SET (deprecated, RFC 9774)
+      --mrt-strip-communities
+                            remove standard, extended and large communities
+      --mrt-stream-num N    streams (-s) to evenly sampled prefixes per address
+                            family (default 100)
+
 The Python BGP RAW update generator is a Python script that uses
 scapy to build BGP messages. Therefore this tool can be easily
 modified, extended, or used as a blueprint for your own tools to generate
@@ -461,6 +502,101 @@ appending to an existing file.
     bgpupdate -f test.bgp -a 65001 -l 100 -n 10.0.0.1 -N 1000 -m 2 -p fc66:2::/48 -P 50000 --append --end-of-rib -s streams.json --stream-append
 
 There are several options supported to further define the traffic streams like PPS and expected RX labels.
+
+MRT Files
+~~~~~~~~~
+
+The BGP RAW update generator can also generate updates from real routing
+tables in MRT RIB dumps (TABLE_DUMP_V2, RFC 6396), which provides realistic
+attribute variety (AS paths, communities and large communities) compared
+to generated prefixes with identical attributes. The routes of one peer of
+the route collector are used, so that the updates correspond to a real BGP
+feed.
+
+Public RIB dumps are provided for example by the `RIPE NCC Routing Information
+Service (RIS) <https://ris.ripe.net/docs/route-collectors>`_ and the
+`University of Oregon Route Views Project <https://www.routeviews.org>`_,
+with route collectors at many Internet exchange points, like ``rrc03``
+(Amsterdam) or ``rrc12`` (Frankfurt). The RIS RIB dumps (``bview``) are
+created every 8 hours. Plain, gzip and bzip2 compressed files are supported.
+
+.. code-block:: none
+
+    curl -O https://data.ris.ripe.net/rrc12/latest-bview.gz
+
+The option ``--mrt-list-peers`` lists the peers of the route collector
+with their IPv4 and IPv6 prefix count to select a peer with a full table.
+
+.. code-block:: none
+
+    $ bgpupdate --mrt latest-bview.gz --mrt-list-peers
+     index  address                                         asn        ipv4        ipv6
+         0  80.81.192.1                                   64500     1126073           0
+         1  2001:db8::1                                   64500           0      270884
+    ...
+
+The peer is selected with ``--mrt-peer-index``, ``--mrt-peer-ip`` or
+``--mrt-peer-asn`` (if unique). Route collectors usually have separate
+IPv4 and IPv6 sessions with a peer, so IPv4 and IPv6 routes are generated
+from two peers with ``--mrt-afi`` and appended into one file.
+
+.. code-block:: none
+
+    bgpupdate --mrt latest-bview.gz --mrt-peer-index 0 -n 10.0.0.1 -a 65001 -f table.bgp --end-of-rib
+    bgpupdate --mrt latest-bview.gz --mrt-peer-index 1 --mrt-afi ipv6 -n fc00::1 -a 65001 -f table.bgp --append --end-of-rib
+
+The path attributes of the peer are changed as follows:
+
+* ``NEXT_HOP`` and ``MP_REACH_NLRI`` are replaced with the next-hop ``-n`` (or
+  ``--mrt-next-hop-ipv6`` for IPv6 routes with IPv4 ``-n``).
+* The ASNs ``-a`` are prepended to the AS path of the peer, which is required
+  for eBGP sessions (first AS of the AS path).
+* ``LOCAL_PREF`` and ``MED`` are removed or set with ``-l`` and ``--med``.
+* Route reflection attributes (``ORIGINATOR_ID`` and ``CLUSTER_LIST``),
+  ``AS4_PATH``, ``AS4_AGGREGATOR``, ``ATTR_SET`` and other optional
+  non-transitive attributes are removed. The AS paths in RIB dumps are
+  always 4-octet, as supported by the BNG Blaster.
+* Communities, extended and large communities are kept, unless
+  ``--mrt-strip-communities`` is set.
+
+RIB dumps do not contain the original update messages of the peer, so the
+packing of the prefixes into updates (up to 4096 bytes) is selected with
+``--mrt-pack``:
+
+* ``attributes`` (default): all prefixes with the same path attributes are
+  packed, similar to the initial table transfer of a router.
+* ``adjacent``: only adjacent prefixes of the dump (ordered by prefix) with the
+  same path attributes are packed. This results in about 1.9 prefixes per
+  update for a full table, similar to the 2.2 prefixes per update of the
+  real update stream of route collectors.
+* ``none``: each prefix is sent in its own update.
+
+.. list-table:: Full IPv4 table of a RIS peer (1.1 million prefixes)
+   :header-rows: 1
+
+   * - ``--mrt-pack``
+     - Updates
+     - File size
+   * - ``attributes``
+     - 158880
+     - 17 MB
+   * - ``adjacent``
+     - 604909
+     - 52 MB
+   * - ``none``
+     - 1126073
+     - 93 MB
+
+Routes with ``AS_SET`` are kept as received, the option ``--mrt-skip-as-set``
+removes those routes, which are treated as withdraw by many implementations
+following the deprecation of ``AS_SET`` (RFC 9774). The options
+``--mrt-ipv4-max-length``, ``--mrt-ipv6-max-length`` and
+``--mrt-max-prefixes`` limit the routes, ``-w`` generates the withdraw of all
+routes. With ``-s``, traffic streams are generated for ``--mrt-stream-num``
+(default 100) evenly sampled prefixes per address family.
+
+Generating a full IPv4 table of a RIS peer (1.1 million prefixes with
+160000 different path attribute sets) takes less than a minute.
 
 BGP Convergence Testing
 ~~~~~~~~~~~~~~~~~~~~~~~

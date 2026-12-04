@@ -6,6 +6,10 @@ Decodes the generated update files without a BGP peer.
 Copyright (C) 2020-2026, RtBrick, Inc.
 SPDX-License-Identifier: BSD-3-Clause
 """
+import bz2
+import gzip
+import ipaddress
+import json
 import struct
 import subprocess
 import sys
@@ -186,8 +190,9 @@ def run_bgpupdate(args):
     (["-n", "10.0.0.1", "-p", "10.0.0.0/24", "-a", "4294967296"], "out of range"),
     (["-n", "10.0.0.1", "-p", "10.0.0.0/24", "-l", "-1"], "out of range"),
     (["-n", "10.0.0.1", "-p", "10.0.0.0/24", "--med", "4294967296"], "out of range"),
+    (["-p", "10.0.0.0/24"], "next-hop (-n) is required"),
 ], ids=["prefix-range-ipv4", "prefix-range-ipv6", "next-hop-range", "asn-num", "next-hop-num", "label-num",
-        "asn", "local-pref", "med"])
+        "asn", "local-pref", "med", "next-hop"])
 def test_invalid_arguments(tmp_path, args, message):
     """Invalid arguments are rejected with an error message and without
     writing a file (traceback or fewer prefixes written with exit code 0
@@ -204,4 +209,278 @@ def test_output_file_error(tmp_path):
     result = run_bgpupdate(["-f", str(tmp_path / "missing" / "update.bgp"), "-n", "10.0.0.1", "-p", "10.0.0.0/24"])
     assert result.returncode == 1
     assert "No such file or directory" in result.stdout
+    assert "Traceback" not in result.stdout
+
+
+# MRT TABLE_DUMP_V2 RIB dumps (RFC 6396)
+
+ATTR_COMMUNITIES, ATTR_ORIGINATOR_ID, ATTR_LARGE_COMMUNITIES = 8, 9, 32
+
+
+def mrt_attr(flags, code, value):
+    return struct.pack("!BBB", flags, code, len(value)) + value
+
+
+def mrt_path(asns, med=None, local_pref=None, communities=(), large=(), originator=None, next_hop6=None,
+             as_set=()):
+    """RIB entry attributes as stored by route collectors, with
+    4-octet AS_PATH and abbreviated MP_REACH_NLRI (RFC 6396 4.3.4)."""
+    as_path = struct.pack("!BB%dI" % len(asns), 2, len(asns), *asns)
+    if as_set:
+        as_path += struct.pack("!BB%dI" % len(as_set), 1, len(as_set), *as_set)
+    attrs = mrt_attr(0x40, ATTR_ORIGIN, b"\x00")
+    attrs += mrt_attr(0x40, ATTR_AS_PATH, as_path)
+    if next_hop6:
+        attrs += mrt_attr(0x80, ATTR_MP_REACH, b"\x10" + ipaddress.IPv6Address(next_hop6).packed)
+    else:
+        attrs += mrt_attr(0x40, ATTR_NEXT_HOP, ipaddress.IPv4Address("80.81.192.1").packed)
+    if med is not None:
+        attrs += mrt_attr(0x80, ATTR_MED, struct.pack("!I", med))
+    if local_pref is not None:
+        attrs += mrt_attr(0x40, ATTR_LOCAL_PREF, struct.pack("!I", local_pref))
+    if communities:
+        attrs += mrt_attr(0xc0, ATTR_COMMUNITIES, b"".join(struct.pack("!I", c) for c in communities))
+    if originator:
+        attrs += mrt_attr(0x80, ATTR_ORIGINATOR_ID, ipaddress.IPv4Address(originator).packed)
+    if large:
+        attrs += mrt_attr(0xc0, ATTR_LARGE_COMMUNITIES, b"".join(struct.pack("!III", *c) for c in large))
+    return attrs
+
+
+def mrt_record(subtype, body):
+    return struct.pack("!IHHI", 0, 13, subtype, len(body)) + body
+
+
+def mrt_write(path, peers, ribs, addpath=False, compress=None):
+    """Write TABLE_DUMP_V2 file with peers [(address, asn)] and RIB
+    records [(prefix, [(peer index, attributes)])]."""
+    body = struct.pack("!IH", 0x01020304, 0) + struct.pack("!H", len(peers))
+    for address, asn in peers:
+        address = ipaddress.ip_address(address)
+        peer_type = (0x01 if address.version == 6 else 0) | 0x02
+        body += struct.pack("!BI", peer_type, 0) + address.packed + struct.pack("!I", asn)
+    data = mrt_record(1, body)
+    for seq, (prefix, entries) in enumerate(ribs):
+        prefix = ipaddress.ip_network(prefix)
+        subtype = (2 if prefix.version == 4 else 4) + (6 if addpath else 0)
+        body = struct.pack("!IB", seq, prefix.prefixlen) + prefix.network_address.packed[:(prefix.prefixlen + 7) // 8]
+        body += struct.pack("!H", len(entries))
+        for peer_index, attrs in entries:
+            body += struct.pack("!HI", peer_index, 0)
+            if addpath:
+                body += struct.pack("!I", 1)
+            body += struct.pack("!H", len(attrs)) + attrs
+        data += mrt_record(subtype, body)
+    if compress == "gzip":
+        data = gzip.compress(data)
+    elif compress == "bzip2":
+        data = bz2.compress(data)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def decode_prefixes(data, version=4):
+    """Return the prefixes of encoded NLRI."""
+    size = 4 if version == 4 else 16
+    prefixes = []
+    while data:
+        plen, n = data[0], (data[0] + 7) // 8
+        prefixes.append(str(ipaddress.ip_network((data[1:1 + n] + bytes(size - n), plen))))
+        data = data[1 + n:]
+    return prefixes
+
+
+MRT_PEERS = [("80.81.192.10", 64500), ("80.81.192.20", 64501), ("2001:7f8::1", 64500), ("80.81.192.30", 64501)]
+
+
+def mrt_ribs():
+    a = mrt_path([64500, 15169], med=10, local_pref=200, communities=[0xfde80001], originator="1.1.1.1",
+                 large=[(64500, 1, 2)])
+    b = mrt_path([64500, 3356, 174])
+    other = mrt_path([64501, 1299])
+    return [
+        ("8.8.8.0/24", [(1, other), (0, a)]),
+        ("8.8.4.0/24", [(0, a), (3, other)]),
+        ("1.0.0.0/24", [(0, b)]),
+        ("1.1.1.0/24", [(1, other)]),
+        ("10.0.0.0/25", [(0, b)]),
+        ("2001:4860::/32", [(2, mrt_path([64500, 15169], next_hop6="2001:7f8::1"))]),
+    ]
+
+
+def test_mrt_list_peers(tmp_path):
+    path = str(tmp_path / "rib.mrt")
+    mrt_write(path, MRT_PEERS, mrt_ribs())
+    result = run_bgpupdate(["--mrt", path, "--mrt-list-peers"])
+    assert result.returncode == 0, result.stdout
+    lines = [line.split() for line in result.stdout.splitlines()[1:]]
+    assert lines == [["0", "80.81.192.10", "64500", "4", "0"], ["1", "80.81.192.20", "64501", "2", "0"],
+                     ["2", "2001:7f8::1", "64500", "0", "1"], ["3", "80.81.192.30", "64501", "1", "0"]]
+
+
+@pytest.mark.parametrize("compress", [None, "gzip", "bzip2"])
+@pytest.mark.parametrize("addpath", [False, True], ids=["rib", "addpath"])
+def test_mrt_peer_routes(tmp_path, compress, addpath):
+    """Only the routes of the selected peer are used, prefixes with the
+    same path attributes are packed into one update in order of the dump.
+    NEXT_HOP is replaced, the AS path prepended, LOCAL_PREF, MED and route
+    reflection attributes removed, communities kept."""
+    path = str(tmp_path / "rib.mrt")
+    out = str(tmp_path / "update.bgp")
+    mrt_write(path, MRT_PEERS, mrt_ribs(), addpath=addpath, compress=compress)
+    bgpupdate(["--mrt", path, "--mrt-peer-ip", "80.81.192.10", "-n", "10.0.0.1", "-a", "65001", "-f", out])
+    updates = decode(out)
+    assert [decode_prefixes(u["nlri"]) for u in updates] == [["8.8.8.0/24", "8.8.4.0/24"],
+                                                             ["1.0.0.0/24", "10.0.0.0/25"]]
+    first = updates[0]
+    assert codes(first) == [ATTR_ORIGIN, ATTR_AS_PATH, ATTR_NEXT_HOP, ATTR_COMMUNITIES, ATTR_LARGE_COMMUNITIES]
+    assert attr(first, ATTR_AS_PATH) == struct.pack("!BBIII", 2, 3, 65001, 64500, 15169)
+    assert attr(first, ATTR_NEXT_HOP) == ipaddress.IPv4Address("10.0.0.1").packed
+    assert attr(first, ATTR_COMMUNITIES) == struct.pack("!I", 0xfde80001)
+    assert attr(updates[1], ATTR_AS_PATH) == struct.pack("!BBIIII", 2, 4, 65001, 64500, 3356, 174)
+
+
+def test_mrt_ipv6(tmp_path):
+    """IPv6 routes are sent with MP_REACH_NLRI rebuilt from the next-hop
+    (first attribute), End-of-RIB per address family."""
+    path = str(tmp_path / "rib.mrt")
+    out = str(tmp_path / "update.bgp")
+    mrt_write(path, MRT_PEERS, mrt_ribs())
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "2", "--mrt-afi", "both", "-n", "10.0.0.1",
+               "--mrt-next-hop-ipv6", "fc00::1", "-f", out, "--end-of-rib"])
+    updates = decode(out)
+    assert len(updates) == 3
+    assert end_of_rib(updates[0])
+    assert codes(updates[1]) == [ATTR_MP_REACH, ATTR_ORIGIN, ATTR_AS_PATH]
+    mp = attr(updates[1], ATTR_MP_REACH)
+    assert mp[:4] == struct.pack("!HBB", 2, 1, 16)
+    assert mp[4:20] == ipaddress.IPv6Address("fc00::1").packed
+    assert decode_prefixes(mp[21:], 6) == ["2001:4860::/32"]
+    assert attr(updates[1], ATTR_AS_PATH) == struct.pack("!BBII", 2, 2, 64500, 15169)
+    assert end_of_rib(updates[2], 2, 1)
+
+
+def test_mrt_options(tmp_path):
+    """-l and --med are set, communities stripped, prefixes filtered by
+    length and count."""
+    path = str(tmp_path / "rib.mrt")
+    out = str(tmp_path / "update.bgp")
+    mrt_write(path, MRT_PEERS, mrt_ribs())
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0", "-n", "10.0.0.1", "-l", "100", "--med", "5",
+               "--mrt-strip-communities", "--mrt-ipv4-max-length", "24", "--mrt-max-prefixes", "2", "-f", out])
+    updates = decode(out)
+    assert [decode_prefixes(u["nlri"]) for u in updates] == [["8.8.8.0/24", "8.8.4.0/24"]]
+    assert codes(updates[0]) == [ATTR_ORIGIN, ATTR_AS_PATH, ATTR_NEXT_HOP, ATTR_MED, ATTR_LOCAL_PREF]
+    assert attr(updates[0], ATTR_MED) == struct.pack("!I", 5)
+    assert attr(updates[0], ATTR_LOCAL_PREF) == struct.pack("!I", 100)
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0", "-n", "10.0.0.1", "-w", "-f", out])
+    updates = decode(out)
+    assert [(u["attrs"], decode_prefixes(u["withdrawn"])) for u in updates] == [
+        ([], ["8.8.8.0/24", "8.8.4.0/24"]), ([], ["1.0.0.0/24", "10.0.0.0/25"])]
+
+
+@pytest.mark.parametrize("version", [4, 6])
+def test_mrt_packing(tmp_path, version):
+    """Updates are filled up to the maximum message size."""
+    path = str(tmp_path / "rib.mrt")
+    out = str(tmp_path / "update.bgp")
+    count = 3000
+    if version == 4:
+        attrs = mrt_path([64500])
+        ribs = [("%s/32" % ipaddress.IPv4Address(0x0a000000 + i), [(0, attrs)]) for i in range(count)]
+        args = ["-n", "10.0.0.1"]
+    else:
+        attrs = mrt_path([64500], next_hop6="2001:7f8::1")
+        ribs = [("%s/128" % ipaddress.IPv6Address((0xfc00 << 112) + i), [(2, attrs)]) for i in range(count)]
+        args = ["-n", "fc00::1", "--mrt-afi", "ipv6"]
+    mrt_write(path, MRT_PEERS, ribs)
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0" if version == 4 else "2", "-f", out] + args)
+    with open(out, "rb") as f:
+        data = f.read()
+    updates = decode(out)
+    if version == 4:
+        prefixes = [p for u in updates for p in decode_prefixes(u["nlri"])]
+    else:
+        prefixes = [p for u in updates for p in decode_prefixes(attr(u, ATTR_MP_REACH)[21:], 6)]
+    assert prefixes == [r[0] for r in ribs]
+    # 43 (IPv4) or 61 (IPv6) bytes without NLRI, 5 or 17 bytes per prefix
+    assert len(updates) == (4 if version == 4 else 13)
+    sizes = []
+    while data:
+        sizes.append(struct.unpack("!H", data[16:18])[0])
+        data = data[sizes[-1]:]
+    assert max(sizes) <= 4096 and min(sizes[:-1]) > 4096 - (5 if version == 4 else 17)
+
+
+@pytest.mark.parametrize("pack, expected", [
+    ("attributes", [["1.0.0.0/24", "1.0.1.0/24", "1.0.3.0/24"], ["1.0.2.0/24"]]),
+    ("adjacent", [["1.0.0.0/24", "1.0.1.0/24"], ["1.0.2.0/24"], ["1.0.3.0/24"]]),
+    ("none", [["1.0.0.0/24"], ["1.0.1.0/24"], ["1.0.2.0/24"], ["1.0.3.0/24"]]),
+])
+def test_mrt_pack(tmp_path, pack, expected):
+    """Prefixes with the same path attributes after the rewrite are packed
+    (MED removed), only if adjacent in the dump or not at all."""
+    path = str(tmp_path / "rib.mrt")
+    out = str(tmp_path / "update.bgp")
+    a, b = mrt_path([64500, 1]), mrt_path([64500, 2])
+    ribs = [("1.0.0.0/24", [(0, a)]), ("1.0.1.0/24", [(0, mrt_path([64500, 1], med=10))]),
+            ("1.0.2.0/24", [(0, b)]), ("1.0.3.0/24", [(0, a)])]
+    mrt_write(path, MRT_PEERS, ribs)
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0", "-n", "10.0.0.1", "-f", out, "--mrt-pack", pack])
+    assert [decode_prefixes(u["nlri"]) for u in decode(out)] == expected
+
+
+def test_mrt_skip_as_set(tmp_path):
+    """Routes with AS_SET are kept unless --mrt-skip-as-set is set."""
+    path = str(tmp_path / "rib.mrt")
+    out = str(tmp_path / "update.bgp")
+    as_set = mrt_path([64500, 64510], as_set=[64520])
+    mrt_write(path, MRT_PEERS, [("8.8.8.0/24", [(0, as_set)]), ("1.0.0.0/24", [(0, mrt_path([64500]))])])
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0", "-n", "10.0.0.1", "-f", out])
+    updates = decode(out)
+    assert [decode_prefixes(u["nlri"]) for u in updates] == [["8.8.8.0/24"], ["1.0.0.0/24"]]
+    assert attr(updates[0], ATTR_AS_PATH) == struct.pack("!BBIIBBI", 2, 2, 64500, 64510, 1, 1, 64520)
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0", "-n", "10.0.0.1", "-f", out, "--mrt-skip-as-set"])
+    assert [decode_prefixes(u["nlri"]) for u in decode(out)] == [["1.0.0.0/24"]]
+
+
+def test_mrt_streams(tmp_path):
+    path = str(tmp_path / "rib.mrt")
+    streams = tmp_path / "streams.json"
+    mrt_write(path, MRT_PEERS, mrt_ribs())
+    bgpupdate(["--mrt", path, "--mrt-peer-index", "0", "-n", "10.0.0.1", "-f", str(tmp_path / "update.bgp"),
+               "-s", str(streams), "--mrt-stream-num", "2", "--stream-interface", "eth1"])
+    data = json.loads(streams.read_text())["streams"]
+    assert [(s["name"], s["destination-ipv4-address"], s["network-interface"]) for s in data] == [
+        ("8.8.8.0/24", "8.8.8.1", "eth1"), ("1.0.0.0/24", "1.0.0.1", "eth1")]
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--mrt-peer-asn", "64501"], "multiple peers with AS64501"),
+    (["--mrt-peer-asn", "1"], "peer not found"),
+    ([], "select a peer"),
+    (["--mrt-peer-index", "0", "--mrt-afi", "ipv4", "-n", "fc00::1"], "IPv4 routes require an IPv4 next-hop"),
+], ids=["ambiguous", "not-found", "no-peer", "next-hop"])
+def test_mrt_invalid_arguments(tmp_path, args, message):
+    path = str(tmp_path / "rib.mrt")
+    out = tmp_path / "update.bgp"
+    mrt_write(path, MRT_PEERS, mrt_ribs())
+    if "-n" not in args:
+        args = args + ["-n", "10.0.0.1"]
+    result = run_bgpupdate(["--mrt", path, "-f", str(out)] + args)
+    assert result.returncode == 1, result.stdout
+    assert message in result.stdout
+    assert "Traceback" not in result.stdout
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("data", [b"", b"\x00" * 11, b"\x00\x00\x00\x00\x00\x10\x00\x04\x00\x00\x00\x00"],
+                         ids=["empty", "truncated", "no-peer-index"])
+def test_mrt_invalid_file(tmp_path, data):
+    path = tmp_path / "rib.mrt"
+    path.write_bytes(data)
+    result = run_bgpupdate(["--mrt", str(path), "--mrt-peer-index", "0", "-n", "10.0.0.1",
+                            "-f", str(tmp_path / "update.bgp")])
+    assert result.returncode == 1, result.stdout
+    assert "invalid MRT file" in result.stdout
     assert "Traceback" not in result.stdout

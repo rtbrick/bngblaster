@@ -936,11 +936,474 @@ def format_rd(rd: bytes) -> str:
 # MAIN
 # ==============================================================
 
+# ==============================================================
+# MRT (RFC 6396)
+# ==============================================================
+
+MRT_TABLE_DUMP_V2 = 13
+MRT_PEER_INDEX_TABLE = 1
+MRT_RIB_IPV4_UNICAST = 2
+MRT_RIB_IPV6_UNICAST = 4
+MRT_RIB_IPV4_UNICAST_ADDPATH = 8
+MRT_RIB_IPV6_UNICAST_ADDPATH = 10
+MRT_RIB_SUBTYPES = {
+    MRT_RIB_IPV4_UNICAST: (4, False),
+    MRT_RIB_IPV6_UNICAST: (6, False),
+    MRT_RIB_IPV4_UNICAST_ADDPATH: (4, True),
+    MRT_RIB_IPV6_UNICAST_ADDPATH: (6, True),
+}
+
+BGP_ATTR_ORIGIN = 1
+BGP_ATTR_AS_PATH = 2
+BGP_ATTR_NEXT_HOP = 3
+BGP_ATTR_MED = 4
+BGP_ATTR_LOCAL_PREF = 5
+BGP_ATTR_COMMUNITIES = 8
+BGP_ATTR_MP_REACH = 14
+BGP_ATTR_EXT_COMMUNITIES = 16
+BGP_ATTR_LARGE_COMMUNITIES = 32
+BGP_AS_SEQUENCE = 2
+
+# Attributes rebuilt (NEXT_HOP, MP_REACH_NLRI, LOCAL_PREF, MED) or not
+# applicable to the emulated session (route reflection, AS4_PATH and
+# AS4_AGGREGATOR as TABLE_DUMP_V2 AS paths are 4-octet, ATTR_SET).
+MRT_ATTR_DROP = {3, 4, 5, 9, 10, 14, 15, 17, 18, 128}
+MRT_ATTR_COMMUNITIES = {BGP_ATTR_COMMUNITIES, BGP_ATTR_EXT_COMMUNITIES, BGP_ATTR_LARGE_COMMUNITIES}
+
+MRT_HEADER = struct.Struct("!IHHI")
+MRT_U16 = struct.Struct("!H")
+MRT_U32 = struct.Struct("!I")
+
+
+def mrt_open(path: str):
+    """Open plain, gzip or bzip2 compressed MRT file."""
+    with open(path, "rb") as f:
+        magic = f.read(3)
+    if magic[:2] == b"\x1f\x8b":
+        import gzip
+        return gzip.open(path, "rb")
+    if magic == b"BZh":
+        import bz2
+        return bz2.open(path, "rb")
+    return open(path, "rb")
+
+
+def mrt_records(f):
+    """Yield (type, subtype, body) of all MRT records."""
+    while True:
+        header = f.read(12)
+        if len(header) < 12:
+            if header:
+                raise ValueError("truncated MRT record header")
+            return
+        _, mrt_type, subtype, length = MRT_HEADER.unpack(header)
+        body = f.read(length)
+        if len(body) < length:
+            raise ValueError("truncated MRT record")
+        yield mrt_type, subtype, body
+
+
+def mrt_peer_index_table(body: bytes) -> list:
+    """Return the peers (index, address, ASN) of a PEER_INDEX_TABLE."""
+    view_len = MRT_U16.unpack_from(body, 4)[0]
+    off = 6 + view_len
+    count = MRT_U16.unpack_from(body, off)[0]
+    off += 2
+    peers = []
+    for index in range(count):
+        peer_type = body[off]
+        off += 5 # type and BGP ID
+        if peer_type & 0x01:
+            address = ipaddress.IPv6Address(body[off:off + 16])
+            off += 16
+        else:
+            address = ipaddress.IPv4Address(body[off:off + 4])
+            off += 4
+        if peer_type & 0x02:
+            asn = MRT_U32.unpack_from(body, off)[0]
+            off += 4
+        else:
+            asn = MRT_U16.unpack_from(body, off)[0]
+            off += 2
+        peers.append((index, address, asn))
+    return peers
+
+
+def mrt_rib(f):
+    """Yield the peers of the PEER_INDEX_TABLE first and then
+    (IP version, NLRI, entries) of all IPv4 and IPv6 unicast RIB records,
+    where NLRI is the encoded prefix (length and prefix bytes) and
+    entries is the RIB record body with the entry offset and
+    ADD-PATH flag (decoded by mrt_rib_entries)."""
+    peers = None
+    for mrt_type, subtype, body in mrt_records(f):
+        if mrt_type != MRT_TABLE_DUMP_V2:
+            continue
+        if subtype == MRT_PEER_INDEX_TABLE:
+            peers = mrt_peer_index_table(body)
+            yield peers
+            continue
+        if subtype not in MRT_RIB_SUBTYPES:
+            continue
+        if peers is None:
+            raise ValueError("RIB record before PEER_INDEX_TABLE")
+        version, addpath = MRT_RIB_SUBTYPES[subtype]
+        plen = body[4]
+        nlri_end = 5 + (plen + 7) // 8
+        yield version, body[4:nlri_end], body, nlri_end, addpath
+    if peers is None:
+        raise ValueError("no PEER_INDEX_TABLE found (TABLE_DUMP_V2 RIB dump expected)")
+
+
+def mrt_rib_entries(body: bytes, off: int, addpath: bool):
+    """Yield (peer index, attribute offset, attribute length) of RIB entries."""
+    count = MRT_U16.unpack_from(body, off)[0]
+    off += 2
+    skip = 10 if addpath else 6 # peer index, originated time and path ID
+    for _ in range(count):
+        peer_index = MRT_U16.unpack_from(body, off)[0]
+        attr_len = MRT_U16.unpack_from(body, off + skip)[0]
+        off += skip + 2
+        yield peer_index, off, attr_len
+        off += attr_len
+
+
+def mrt_as_path(value: bytes, prepend: list) -> bytes:
+    """Prepend ASNs to a 4-octet AS_PATH attribute value."""
+    if not prepend:
+        return value
+    if value and value[0] == BGP_AS_SEQUENCE and value[1] + len(prepend) <= BGP_AS_PATH_MAX_ASN:
+        return struct.pack("!BB", BGP_AS_SEQUENCE, value[1] + len(prepend)) + \
+               struct.pack("!%dI" % len(prepend), *prepend) + value[2:]
+    return struct.pack("!BB", BGP_AS_SEQUENCE, len(prepend)) + \
+           struct.pack("!%dI" % len(prepend), *prepend) + value
+
+
+def mrt_as_set(value: bytes) -> bool:
+    """Return True if a 4-octet AS_PATH attribute value contains AS_SET
+    or AS_CONFED_SET segments (deprecated, RFC 9774)."""
+    off = 0
+    while off + 2 <= len(value):
+        if value[off] != BGP_AS_SEQUENCE:
+            return True
+        off += 2 + value[off + 1] * 4
+    return False
+
+
+def mrt_attributes(args, data: bytes):
+    """Return the rewritten path attributes (type code, encoded attribute)
+    of a RIB entry without NEXT_HOP and MP_REACH_NLRI, or None if the
+    route is skipped."""
+    attrs = []
+    off = 0
+    end = len(data)
+    while off < end:
+        flags, code = data[off], data[off + 1]
+        if flags & 0x10:
+            value_len = MRT_U16.unpack_from(data, off + 2)[0]
+            hdr = 4
+        else:
+            value_len = data[off + 2]
+            hdr = 3
+        value = data[off + hdr:off + hdr + value_len]
+        off += hdr + value_len
+        if code in MRT_ATTR_DROP:
+            continue
+        if args.mrt_strip_communities and code in MRT_ATTR_COMMUNITIES:
+            continue
+        if flags & 0x80 and not flags & 0x40:
+            # optional non-transitive
+            continue
+        if code == BGP_ATTR_AS_PATH:
+            if args.mrt_skip_as_set and mrt_as_set(value):
+                return None
+            value = mrt_as_path(value, args.asn)
+        attrs.append((code, bgp_attr(flags, code, value)))
+    if args.med is not None:
+        attrs.append((BGP_ATTR_MED, bgp_attr(0x80, BGP_ATTR_MED, struct.pack("!I", args.med))))
+    if args.local_pref is not None:
+        attrs.append((BGP_ATTR_LOCAL_PREF, bgp_attr(0x40, BGP_ATTR_LOCAL_PREF, struct.pack("!I", args.local_pref))))
+    return attrs
+
+
+def mrt_select_peer(args, log, peers: list):
+    """Return the selected peer (index, address, ASN) or None."""
+    if args.mrt_peer_index is not None:
+        selected = [p for p in peers if p[0] == args.mrt_peer_index]
+    elif args.mrt_peer_ip is not None:
+        selected = [p for p in peers if p[1] == args.mrt_peer_ip]
+    elif args.mrt_peer_asn is not None:
+        selected = [p for p in peers if p[2] == args.mrt_peer_asn]
+    else:
+        log.error("select a peer with --mrt-peer-index, --mrt-peer-ip or --mrt-peer-asn (see --mrt-list-peers)")
+        return None
+    if not selected:
+        log.error("peer not found in MRT file (see --mrt-list-peers)")
+        return None
+    if len(selected) > 1:
+        log.error("multiple peers with AS%s, select one with --mrt-peer-index or --mrt-peer-ip: %s" % (
+            args.mrt_peer_asn, ", ".join("%s (%s)" % (p[0], p[1]) for p in selected)))
+        return None
+    return selected[0]
+
+
+def mrt_list_peers(args, log):
+    """Print the peers of the MRT file with their IPv4 and IPv6 prefix count."""
+    peers = None
+    counts = None
+    with mrt_open(args.mrt) as f:
+        for record in mrt_rib(f):
+            if peers is None:
+                peers = record
+                counts = [[0, 0] for _ in peers]
+                continue
+            version, _, body, off, addpath = record
+            column = 0 if version == 4 else 1
+            for peer_index, _, _ in mrt_rib_entries(body, off, addpath):
+                if peer_index < len(counts):
+                    counts[peer_index][column] += 1
+    print("%6s  %-39s  %10s  %10s  %10s" % ("index", "address", "asn", "ipv4", "ipv6"))
+    for index, address, asn in peers:
+        print("%6s  %-39s  %10s  %10s  %10s" % (index, address, asn, counts[index][0], counts[index][1]))
+
+
+def mrt_next_hops(args, log, versions: set):
+    """Return next-hop (IPv4, IPv6) for the address families."""
+    nh4 = nh6 = None
+    if 4 in versions:
+        if args.next_hop_base.version != 4:
+            log.error("IPv4 routes require an IPv4 next-hop (-n)")
+            return None
+        nh4 = args.next_hop_base
+    if 6 in versions:
+        if args.mrt_next_hop_ipv6:
+            nh6 = args.mrt_next_hop_ipv6
+        elif args.next_hop_base.version == 6:
+            nh6 = args.next_hop_base
+        else:
+            nh6 = ipaddress.ip_address("::FFFF:%s" % args.next_hop_base)
+            log.warning("IPv6 next-hop converted to IPv6 compatible IPv4 address %s (see --mrt-next-hop-ipv6)" % nh6)
+    return nh4, nh6
+
+
+def mrt_nlri_prefix(version: int, nlri: bytes):
+    """Return ip_network of encoded NLRI."""
+    size = 4 if version == 4 else 16
+    address = nlri[1:] + bytes(size - len(nlri) + 1)
+    return ipaddress.ip_network((address, nlri[0]))
+
+
+def mrt_stream(args, version: int, prefix) -> dict:
+    """Return BNG Blaster traffic stream to prefix."""
+    address = prefix.network_address
+    if prefix.prefixlen < prefix.max_prefixlen - (2 if version == 4 else 0):
+        address += 1
+    stream = {"name": str(prefix), "type": "ipv%s" % version, "direction": args.stream_direction, "pps": args.stream_pps}
+    if args.stream_direction == "both":
+        stream["network-ipv%s-address" % version] = str(address)
+    else:
+        stream["destination-ipv%s-address" % version] = str(address)
+    if args.stream_interface:
+        stream["network-interface"] = args.stream_interface
+    if args.stream_group_id:
+        stream["stream-group-id"] = args.stream_group_id
+    if args.stream_rx_label:
+        stream["rx-label1"] = args.stream_rx_label
+    if args.stream_tx_label:
+        stream["tx-label1"] = args.stream_tx_label
+        if args.stream_tx_inner_label:
+            stream["tx-label2"] = args.stream_tx_inner_label
+    return stream
+
+
+def mrt_messages(version: int, nh, attrs: list, nlri: list, withdraw: bool):
+    """Yield BGP update messages for NLRI (list of encoded prefixes)
+    with the same path attributes, packed up to the maximum message size."""
+    if withdraw:
+        attrs = []
+    if version == 4:
+        if not withdraw:
+            attrs = sorted(attrs + [(BGP_ATTR_NEXT_HOP, bgp_attr(0x40, BGP_ATTR_NEXT_HOP, nh.packed))])
+        mp_hdr = b""
+    else:
+        attrs = sorted(attrs)
+        if withdraw:
+            mp_hdr = struct.pack("!HB", 2, 1)
+        else:
+            mp_hdr = struct.pack("!HBB", 2, 1, 16) + nh.packed + b"\x00"
+    attr_bin = b"".join(a for _, a in attrs)
+    # BGP header, withdrawn routes length and path attributes length (23 bytes)
+    # and MP_(UN)REACH_NLRI with extended length (4 byte header)
+    fixed = 23 + len(attr_bin) + (4 + len(mp_hdr) if version == 6 else 0)
+    if fixed + 17 > BGP_MAXIMUM_MESSAGE_SIZE:
+        raise ValueError("path attributes too large")
+    i = 0
+    while i < len(nlri):
+        size = fixed
+        j = i
+        while j < len(nlri) and size + len(nlri[j]) <= BGP_MAXIMUM_MESSAGE_SIZE:
+            size += len(nlri[j])
+            j += 1
+        packed = b"".join(nlri[i:j])
+        i = j
+        if version == 4:
+            if withdraw:
+                body = struct.pack("!H", len(packed)) + packed + struct.pack("!H", 0)
+            else:
+                body = struct.pack("!H", 0) + struct.pack("!H", len(attr_bin)) + attr_bin + packed
+        else:
+            code = 15 if withdraw else BGP_ATTR_MP_REACH
+            mp = struct.pack("!BBH", 0x90, code, len(mp_hdr) + len(packed)) + mp_hdr + packed
+            path_attr = mp + attr_bin
+            body = struct.pack("!H", 0) + struct.pack("!H", len(path_attr)) + path_attr
+        yield b"\xff" * 16 + struct.pack("!HB", 19 + len(body), 2) + body
+
+
+def mrt(args, log):
+    """Generate BGP updates from the routes of one peer in
+    a TABLE_DUMP_V2 RIB dump (e.g. RIPE RIS bview files)."""
+    if args.mrt_list_peers:
+        mrt_list_peers(args, log)
+        return
+    if args.next_hop_base is None:
+        log.error("next-hop (-n) is required")
+        exit(1)
+    versions = {4, 6} if args.mrt_afi == "both" else {int(args.mrt_afi[-1])}
+    next_hops = mrt_next_hops(args, log, versions)
+    if not next_hops:
+        exit(1)
+    max_len = {4: args.mrt_ipv4_max_length, 6: args.mrt_ipv6_max_length}
+
+    # Prefixes per IP version as list of [path attributes, prefixes] sent
+    # in one or more updates, kept in order of the dump. The prefixes are
+    # grouped by path attributes (attributes), only adjacent prefixes in
+    # the dump with the same path attributes are grouped (adjacent) or
+    # each prefix is sent in its own update (none).
+    groups = {4: [], 6: []}
+    attr_sets = {4: {}, 6: {}} # path attributes to group index
+    attr_cache = {}
+    peer = None
+    prefix_count = {4: 0, 6: 0}
+    skipped = 0
+    as_set = 0
+    total = 0
+    log.info("read MRT file %s" % args.mrt)
+    with mrt_open(args.mrt) as f:
+        for record in mrt_rib(f):
+            if peer is None:
+                peer = mrt_select_peer(args, log, record)
+                if peer is None:
+                    exit(1)
+                log.info("select peer %s %s AS%s" % peer)
+                peer_index = peer[0]
+                continue
+            version, nlri, body, off, addpath = record
+            if version not in versions:
+                continue
+            if max_len[version] is not None and nlri[0] > max_len[version]:
+                continue
+            for index, attr_off, attr_len in mrt_rib_entries(body, off, addpath):
+                if index != peer_index:
+                    continue
+                raw_attrs = body[attr_off:attr_off + attr_len]
+                if raw_attrs in attr_cache:
+                    key = attr_cache[raw_attrs]
+                else:
+                    key = mrt_attributes(args, raw_attrs)
+                    if key is not None:
+                        key = tuple(key)
+                    attr_cache[raw_attrs] = key
+                if key is None:
+                    as_set += 1
+                    break
+                group_list = groups[version]
+                if args.mrt_pack == "attributes":
+                    index = attr_sets[version].get(key)
+                    if index is None:
+                        attr_sets[version][key] = len(group_list)
+                        group_list.append((key, [nlri]))
+                    else:
+                        group_list[index][1].append(nlri)
+                else:
+                    attr_sets[version].setdefault(key, None)
+                    if args.mrt_pack == "adjacent" and group_list and group_list[-1][0] == key:
+                        group_list[-1][1].append(nlri)
+                    else:
+                        group_list.append((key, [nlri]))
+                prefix_count[version] += 1
+                total += 1
+                break # first path of the peer (ADD-PATH)
+            if args.mrt_max_prefixes and total >= args.mrt_max_prefixes:
+                break
+    log.info("%s IPv4 and %s IPv6 prefixes with %s and %s path attribute sets" % (
+        prefix_count[4], prefix_count[6], len(attr_sets[4]), len(attr_sets[6])))
+    if as_set:
+        log.info("%s prefixes with AS_SET skipped" % as_set)
+    if not total:
+        log.warning("no routes of the selected peer found")
+
+    if args.streams:
+        streams = []
+        if args.stream_append:
+            try:
+                with open(args.streams) as json_file:
+                    streams = json.load(json_file).get("streams", [])
+            except (OSError, ValueError):
+                pass
+        num = args.mrt_stream_num
+        for version in sorted(versions):
+            if not prefix_count[version] or not num:
+                continue
+            nlri_all = [n for _, g in groups[version] for n in g]
+            step = max(1, len(nlri_all) // num)
+            for n in nlri_all[::step][:num]:
+                streams.append(mrt_stream(args, version, mrt_nlri_prefix(version, n)))
+        log.info("write %s streams to file %s", len(streams), args.streams)
+        with open(args.streams, "w") as f:
+            json.dump({"streams": streams}, f, indent=4)
+
+    pcap_packets = []
+    messages = 0
+    log.info("open file %s (%s)" % (args.file, "append" if args.append else "replace"))
+    with open(args.file, "ab" if args.append else "wb") as f:
+        for version in sorted(versions):
+            nh = next_hops[0] if version == 4 else next_hops[1]
+            for attrs, nlri in groups[version]:
+                try:
+                    for message in mrt_messages(version, nh, list(attrs), nlri, args.withdraw):
+                        f.write(message)
+                        messages += 1
+                        if args.pcap:
+                            pcap_packets.append(Ether()/IP()/TCP(sport=len(pcap_packets)+10000, dport=179, seq=1, flags='PA')/Raw(message))
+                except ValueError:
+                    skipped += len(nlri)
+            if args.end_of_rib:
+                if version == 4:
+                    message = bgp_update(b"")
+                else:
+                    message = bgp_update(bgp_attr(0x80, 15, struct.pack("!HB", 2, 1)))
+                f.write(message)
+                messages += 1
+                if args.pcap:
+                    pcap_packets.append(Ether()/IP()/TCP(sport=len(pcap_packets)+10000, dport=179, seq=1, flags='PA')/Raw(message))
+    if skipped:
+        log.warning("%s prefixes skipped (path attributes too large)" % skipped)
+    log.info("%s update messages written" % messages)
+    if args.pcap:
+        log.info("create PCAP file %s" % args.pcap)
+        try:
+            wrpcap(args.pcap, pcap_packets)
+        except Exception as e:
+            log.error("failed to create PCAP file")
+            log.debug(e)
+    log.info("finished")
+
+
 def main():
     # parse arguments
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument('-a', '--asn', type=int_range(0, 0xffffffff), default=[], action='append', help='autonomous system number (repeat for an AS path of up to %s ASNs)' % BGP_AS_PATH_MAX_ASN)
-    parser.add_argument('-n', '--next-hop-base', metavar='ADDRESS', type=ipaddress.ip_address, required=True, help='next-hop base address (IPv4 or IPv6)')
+    parser.add_argument('-n', '--next-hop-base', metavar='ADDRESS', type=ipaddress.ip_address, help='next-hop base address (IPv4 or IPv6), required except with --mrt-list-peers')
     parser.add_argument('-N', '--next-hop-num', metavar='N', type=int_range(1, 0xffffffff), default=1, help='next-hop count')
     parser.add_argument('-p', '--prefix-base', metavar='PREFIX', type=ipaddress.ip_network, help='prefix base network (IPv4 or IPv6)')
     parser.add_argument('-P', '--prefix-num', metavar='N', type=int_range(0, 0xffffffff), default=1, help='prefix count')
@@ -1012,6 +1475,29 @@ def main():
                              metavar='{ethernet-vlan,ethernet}', help="encapsulation type (default ethernet-vlan)")
     l2vpn_group.add_argument('--stream-l2vpn-rd', metavar='RD', type=rd_type, help="route distinguisher of DUT routes (PE to CE streams)")
     l2vpn_group.add_argument('--stream-l2vpn-ce-id', metavar='ID', type=int_range(0, 0xffff), help="DUT CE ID")
+    mrt_group = parser.add_argument_group('MRT (RFC 6396)', 'BGP updates with the routes of one peer in a TABLE_DUMP_V2 '
+                                          'RIB dump (e.g. RIPE RIS bview files), using the -n, -a, -l, --med, -f, -w, '
+                                          '--end-of-rib, --append, --pcap and stream options. The AS path of the peer '
+                                          'is prepended with -a, NEXT_HOP, LOCAL_PREF, MED and route reflection attributes '
+                                          'are replaced or removed.')
+    mrt_group.add_argument('--mrt', metavar='FILE', type=str, help="MRT RIB dump (plain, gzip or bzip2)")
+    mrt_group.add_argument('--mrt-list-peers', action="store_true", help="list peers with IPv4 and IPv6 prefix count")
+    mrt_group.add_argument('--mrt-peer-index', metavar='N', type=int_range(0, 0xffff), help="select peer by index")
+    mrt_group.add_argument('--mrt-peer-ip', metavar='ADDRESS', type=ipaddress.ip_address, help="select peer by address")
+    mrt_group.add_argument('--mrt-peer-asn', metavar='ASN', type=int_range(0, 0xffffffff), help="select peer by ASN")
+    mrt_group.add_argument('--mrt-afi', choices=['ipv4', 'ipv6', 'both'], default='ipv4', help="address families (default ipv4)")
+    mrt_group.add_argument('--mrt-next-hop-ipv6', metavar='ADDRESS', type=ipaddress.IPv6Address, help="IPv6 next-hop (default -n if IPv6)")
+    mrt_group.add_argument('--mrt-max-prefixes', metavar='N', type=int_range(1, 0xffffffff), help="maximum prefix count")
+    mrt_group.add_argument('--mrt-ipv4-max-length', metavar='LEN', type=int_range(0, 32), help="skip IPv4 prefixes longer than LEN")
+    mrt_group.add_argument('--mrt-ipv6-max-length', metavar='LEN', type=int_range(0, 128), help="skip IPv6 prefixes longer than LEN")
+    mrt_group.add_argument('--mrt-pack', choices=['attributes', 'adjacent', 'none'], default='attributes',
+                           help="pack prefixes with the same path attributes into updates (default), "
+                                "only adjacent prefixes of the dump with the same path attributes, "
+                                "or one prefix per update")
+    mrt_group.add_argument('--mrt-skip-as-set', action="store_true", help="skip routes with AS_SET (deprecated, RFC 9774)")
+    mrt_group.add_argument('--mrt-strip-communities', action="store_true", help="remove standard, extended and large communities")
+    mrt_group.add_argument('--mrt-stream-num', metavar='N', type=int_range(0, 0xffffffff), default=100,
+                           help="streams (-s) to evenly sampled prefixes per address family (default 100)")
     args = parser.parse_args()
 
     # init logging
@@ -1020,6 +1506,18 @@ def main():
     if len(args.asn) > BGP_AS_PATH_MAX_ASN:
         # one AS_SEQUENCE segment
         log.error("more than %s ASNs (-a)" % BGP_AS_PATH_MAX_ASN)
+        exit(1)
+
+    if args.mrt:
+        try:
+            mrt(args, log)
+        except (ValueError, IndexError, struct.error, EOFError) as e:
+            log.error("invalid MRT file %s: %s" % (args.mrt, e))
+            exit(1)
+        return
+
+    if args.next_hop_base is None:
+        log.error("next-hop (-n) is required")
         exit(1)
 
     if sum((args.evpn_vpws, args.evpn_elan, args.evpn_prefix, args.l2vpn)) > 1:
