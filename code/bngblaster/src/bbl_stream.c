@@ -1615,6 +1615,10 @@ bbl_stream_rx_stats(bbl_stream_s *stream, uint64_t packets, uint64_t bytes, uint
     rx_type = bbl_stream_rx_interface_get(stream, &rx_interface);
     if(rx_type == STREAM_FLAG_ACCESS) {
         access_interface = rx_interface;
+        if(!session && (__atomic_load_n(&stream->rx_flags, __ATOMIC_ACQUIRE) & STREAM_FLAG_RX_SESSION)) {
+            /* RAW stream, counted by the receiving session. */
+            session = bbl_session_get(__atomic_load_n(&stream->rx_session_id, __ATOMIC_RELAXED));
+        }
         access_interface->stats.stream_rx += packets;
         access_interface->stats.stream_loss += loss;
         if(!stream->rx_fragments) {
@@ -3125,6 +3129,8 @@ bbl_stream_reset(bbl_stream_s *stream)
     stream->last_sync_wrong_session = 0;
     stream->rx_interface_changes = 0;
     stream->rx_interface_changed_epoch = 0;
+    stream->rx_session_changes = 0;
+    stream->rx_session_changed_epoch = 0;
     if(stream->rate_packets_tx) {
         stream->rate_packets_tx->avg_max = 0;
     }
@@ -3308,6 +3314,38 @@ bbl_stream_rx_reset(bbl_stream_s *stream)
     __atomic_fetch_and(&stream->rx_flags, (uint16_t)~STREAM_FLAG_RX_RESET, __ATOMIC_RELEASE);
 }
 
+/* Session of a client MAC address received on an access interface,
+ * the session-id is mapped into the last 3 bytes of the client MAC. */
+static bbl_session_s *
+bbl_stream_rx_session_get(uint8_t *dst)
+{
+    bbl_session_s *session = bbl_session_get(dst[3] << 16 | dst[4] << 8 | dst[5]);
+    if(!session ||
+       session->session_state == BBL_TERMINATED ||
+       session->session_state == BBL_IDLE ||
+       !bbl_stream_mac_equal(session->client_mac, dst)) {
+        return NULL;
+    }
+    return session;
+}
+
+/* RAW stream received by another session than before. */
+static bool __attribute__((noinline))
+bbl_stream_rx_session_change(bbl_stream_s *stream, bbl_ethernet_header_s *eth)
+{
+    bbl_session_s *session = bbl_stream_rx_session_get(eth->dst);
+    if(!session) {
+        return false;
+    }
+    if(stream->rx_session_changes < UINT8_MAX) {
+        stream->rx_session_changes++;
+    }
+    stream->rx_session_changed_epoch = eth->timestamp.tv_sec;
+    memcpy(stream->rx_session_mac, session->client_mac, ETH_ADDR_LEN);
+    __atomic_store_n(&stream->rx_session_id, session->session_id, __ATOMIC_RELAXED);
+    return true;
+}
+
 bbl_stream_s *
 bbl_stream_rx(bbl_ethernet_header_s *eth, uint8_t *mac)
 {
@@ -3337,15 +3375,21 @@ bbl_stream_rx(bbl_ethernet_header_s *eth, uint8_t *mac)
         rx_last_seq = stream->rx_last_seq;
         if(rx_last_seq) {
             /* Stream already verified */
-            if(unlikely(!mac && (rx_flags & STREAM_FLAG_SESSION_TRAFFIC))) {
-                /* Session traffic delivered to another session. */
-                if(bbl->outer_vlan_id != stream->rx_session_outer_vlan ||
-                   bbl->inner_vlan_id != stream->rx_session_inner_vlan ||
-                   bbl->session_id != stream->rx_session_id ||
-                   !bbl_stream_mac_equal(stream->rx_session_mac, eth->dst)) {
-                    if(stream->rx_wrong_session < UINT32_MAX) {
-                        stream->rx_wrong_session++;
+            if(unlikely(!mac && (rx_flags & (STREAM_FLAG_SESSION_TRAFFIC|STREAM_FLAG_RX_SESSION)))) {
+                if(rx_flags & STREAM_FLAG_SESSION_TRAFFIC) {
+                    /* Session traffic delivered to another session. */
+                    if(bbl->outer_vlan_id != stream->rx_session_outer_vlan ||
+                       bbl->inner_vlan_id != stream->rx_session_inner_vlan ||
+                       bbl->session_id != stream->rx_session_id ||
+                       !bbl_stream_mac_equal(stream->rx_session_mac, eth->dst)) {
+                        if(stream->rx_wrong_session < UINT32_MAX) {
+                            stream->rx_wrong_session++;
+                        }
+                        return NULL;
                     }
+                } else if(!bbl_stream_mac_equal(stream->rx_session_mac, eth->dst) &&
+                          !bbl_stream_rx_session_change(stream, eth)) {
+                    /* RAW stream not delivered to a session. */
                     return NULL;
                 }
             }
@@ -3419,11 +3463,30 @@ bbl_stream_rx(bbl_ethernet_header_s *eth, uint8_t *mac)
                 if(memcmp(mac, eth->dst, ETH_ADDR_LEN) != 0) {
                     return NULL;
                 }
-            } else {
-                session = stream->session;
+            } else if(!stream->session) {
+                /* RAW stream received on an access interface,
+                 * verified by the receiving session. */
+                session = bbl_stream_rx_session_get(eth->dst);
                 if(!session) {
                     return NULL;
                 }
+                if(__atomic_load_n(&stream->rx_session_id, __ATOMIC_RELAXED) != session->session_id) {
+                    if(rx_flags & STREAM_FLAG_RX_SESSION) {
+                        /* Changed with stream reset. */
+                        if(stream->rx_session_changes < UINT8_MAX) {
+                            stream->rx_session_changes++;
+                        }
+                        stream->rx_session_changed_epoch = eth->timestamp.tv_sec;
+                    }
+                    memcpy(stream->rx_session_mac, session->client_mac, ETH_ADDR_LEN);
+                    __atomic_store_n(&stream->rx_session_id, session->session_id, __ATOMIC_RELAXED);
+                }
+                if(!(rx_flags & STREAM_FLAG_RX_SESSION)) {
+                    /* Publish session before flag (see bbl_stream_json). */
+                    __atomic_fetch_or(&stream->rx_flags, STREAM_FLAG_RX_SESSION, __ATOMIC_RELEASE);
+                }
+            } else {
+                session = stream->session;
                 if(session->session_state == BBL_TERMINATED || 
                    session->session_state == BBL_IDLE) {
                     return NULL;
@@ -3645,6 +3708,13 @@ bbl_stream_json(bbl_stream_s *stream, bool debug)
         if(stream->rx_interface_changes) { 
             json_object_set_new(root, "rx-interface-changes", json_integer(stream->rx_interface_changes));
             json_object_set_new(root, "rx-interface-changed-epoch", json_integer(stream->rx_interface_changed_epoch));
+        }
+        if(!stream->session && (__atomic_load_n(&stream->rx_flags, __ATOMIC_ACQUIRE) & STREAM_FLAG_RX_SESSION)) {
+            json_object_set_new(root, "rx-session-id", json_integer(__atomic_load_n(&stream->rx_session_id, __ATOMIC_RELAXED)));
+            if(stream->rx_session_changes) {
+                json_object_set_new(root, "rx-session-changes", json_integer(stream->rx_session_changes));
+                json_object_set_new(root, "rx-session-changed-epoch", json_integer(stream->rx_session_changed_epoch));
+            }
         }
         if(stream->rx_fragments) {
             json_object_set_new(root, "rx-fragments", json_integer(stream->rx_fragments));

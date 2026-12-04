@@ -385,3 +385,45 @@ def test_eompls_rejected_rx_thread(local_veth, bbl, a10nsp):
     assert rx_packets() - before < count // 10
     assert not stream_info(instance, "S1")["verified"]
     assert instance.terminate(EXIT_TIMEOUT) == 0
+
+
+@pytest.mark.parametrize("link", [{}, {"rx-threads": 1}], ids=["main", "rx-thread"])
+def test_raw_stream_rx_session(local_veth, bbl, link):
+    """RAW streams received on access interfaces are verified by the
+    session of the destination MAC address (rx-session-id) and counted
+    in the session statistics, RAW streams to other MAC addresses are
+    not received."""
+    config = {
+        "interfaces": {
+            "links": [dict({"interface": local_veth.if2}, **link)],
+            "network": [{"interface": local_veth.if1, "address": "10.0.0.1/16", "gateway": "10.0.1.1",
+                         "gateway-resolve-wait": False}],
+            "access": [{"interface": local_veth.if2, "type": "ipoe", "vlan-mode": "N:1", "ipv6": False,
+                        "address": "10.0.1.1", "address-iter": "0.0.0.1", "gateway": "10.0.0.1"}]
+        },
+        "sessions": {"count": 2},
+        "dhcp": {"enable": False},
+        "streams": [
+            {"name": "RAW1", "type": "ipv4", "pps": 20, "network-interface": local_veth.if1,
+             "destination-ipv4-address": "10.0.1.1", "destination-mac": "02:00:00:00:00:01"},
+            {"name": "RAW2", "type": "ipv4", "pps": 20, "network-interface": local_veth.if1,
+             "destination-ipv4-address": "10.0.1.2", "destination-mac": "02:00:00:00:00:02"},
+            {"name": "NONE", "type": "ipv4", "pps": 20, "network-interface": local_veth.if1,
+             "destination-ipv4-address": "10.0.1.9", "destination-mac": "02:00:00:00:00:09"}
+        ]
+    }
+    instance = bbl(config)
+    wait_until(lambda: stream_info(instance, "RAW1")["verified"] and stream_info(instance, "RAW2")["verified"],
+               15, message="RAW streams verified")
+    time.sleep(2)
+    for name, session_id in (("RAW1", 1), ("RAW2", 2)):
+        info = stream_info(instance, name)
+        assert info["rx-interface"] == local_veth.if2, info
+        assert info["rx-session-id"] == session_id, info
+        assert "rx-session-changes" not in info, info
+        assert info["rx-packets"] > 20 and info["rx-loss"] == 0, info
+        session = instance.ctrl("session-info", **{"session-id": session_id})["session-info"]
+        assert session["rx-packets"] >= info["rx-packets"] - 20, session
+    none = stream_info(instance, "NONE")
+    assert none["tx-packets"] > 20 and none["rx-packets"] == 0 and "rx-session-id" not in none, none
+    assert instance.terminate(EXIT_TIMEOUT) == 0

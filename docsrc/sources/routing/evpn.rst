@@ -130,9 +130,9 @@ downstream direction only. The customer VLAN priority of the upstream
 direction is set with ``vlan-priority`` and of the downstream direction with
 ``vpws-vlan-priority``.
 
-RAW streams received on access interfaces are not verified, as those are
-verified by the receiving session. Therefore, CE sessions with bound streams
-are required to verify PE to CE traffic on access interfaces.
+RAW streams can also be received by CE sessions, which are then shown
+as ``rx-session-id`` in the stream output. The downstream direction of
+streams bound to CE sessions is verified to be received by the bound session.
 
 .. code-block:: json
 

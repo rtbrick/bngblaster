@@ -134,7 +134,11 @@ bound to any session which is supported downstream only. For those streams, the
 destination address must be explicitly set.
 
 RAW streams can be used for traffic between network interfaces but also to send traffic
-from network to access interfaces.
+from network to access interfaces. RAW streams received on access interfaces are verified
+by the session with the destination MAC address of the packets, which is shown as
+``rx-session-id`` in the stream output. If the receiving session changes, the
+``rx-session-changes`` counter is incremented and ``rx-session-changed-epoch`` stores the
+time of the last change. Packets not received by an established session are not counted.
 
 .. code-block:: json
 
@@ -452,8 +456,9 @@ over the whole test can be calculated from the stream output as
 ``rx-packets / (rx-last-epoch - rx-first-epoch)``.
 
 All ``*-epoch`` values (``tx-first-epoch``, ``rx-first-epoch``,
-``rx-last-epoch`` and ``rx-interface-changed-epoch``) are seconds of the
-monotonic system clock (time since boot), not Unix time. They are not
+``rx-last-epoch``, ``rx-interface-changed-epoch`` and
+``rx-session-changed-epoch``) are seconds of the monotonic system clock
+(time since boot), not Unix time. They are not
 affected by NTP or manual clock changes and are only meaningful relative
 to each other, for example as differences between streams or against the
 BGP ``raw-update-start-epoch`` and ``raw-update-stop-epoch`` values,
