@@ -8,6 +8,8 @@
 | **name**                       | | Mandatory stream name.                                         |
 +--------------------------------+------------------------------------------------------------------+
 | **stream-group-id**            | | Stream group identifier.                                       |
+|                                | | EVPN VPWS, E-LAN and L2VPN streams can be RAW streams or bound |
+|                                | | to sessions emulating the CE (see EVPN and BGP L2VPN).         |
 |                                | | Default: 0 (raw) Range: 0 - 65535                              |
 +--------------------------------+------------------------------------------------------------------+
 | **type**                       | | Mandatory stream type (`ipv4`, `ipv6`, or `ipv6pd`).           |
@@ -170,8 +172,8 @@
 |                                | | bgp-evpn-prefix, the label of the Ethernet A-D per EVI route   |
 |                                | | (type 1) is used for EVPN VPWS (E-LINE) where stream packets   |
 |                                | | are sent as Ethernet over MPLS to the destination-mac.         |
-|                                | | EVPN VPWS requires this option to be set explicitly, RAW       |
-|                                | | streams and destination-mac (unless vpws-arp is enabled).      |
+|                                | | EVPN VPWS requires this option to be set explicitly and        |
+|                                | | destination-mac (unless vpws-arp is enabled).                  |
 |                                | | Default: 0 Range: 0 - 4294967295 (max 4294967294 for VPWS)     |
 +--------------------------------+------------------------------------------------------------------+
 | **bgp-evpn-esi**               | | ESI of the Ethernet A-D route (type 1). Not supported with     |
@@ -226,7 +228,7 @@
 |                                | | advertisement route (type 2) of this MAC address (known        |
 |                                | | unicast) or the ingress replication label of the IMET route    |
 |                                | | (type 3) with the same route distinguisher and Ethernet tag    |
-|                                | | (unknown unicast). Requires RAW streams. Not supported with    |
+|                                | | (unknown unicast). Not supported with                          |
 |                                | | bgp-evpn-mac, bgp-evpn-prefix or bgp-evpn-esi.                 |
 |                                | | Default: false                                                 |
 +--------------------------------+------------------------------------------------------------------+
@@ -234,7 +236,7 @@
 |                                | | label block (RFC 6624) of the remote CE with this route        |
 |                                | | distinguisher. Stream packets are sent as Ethernet over MPLS   |
 |                                | | to the destination-mac (unless vpws-arp is enabled). Requires  |
-|                                | | a BGP session with learn-routes and family l2vpn, RAW streams, |
+|                                | | a BGP session with learn-routes and family l2vpn,              |
 |                                | | bgp-l2vpn-ce-id and bgp-l2vpn-local-ce-id. Not supported with  |
 |                                | | bgp-evpn-rd or tx-label2.                                      |
 +--------------------------------+------------------------------------------------------------------+

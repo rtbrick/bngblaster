@@ -97,6 +97,86 @@ as soon as the session is established.
         ]
     }
 
+CE Sessions
+~~~~~~~~~~~
+
+The streams of EVPN VPWS, E-LAN and :ref:`BGP L2VPN <l2vpn>` services are
+usually RAW streams with the CE emulated by a second network interface.
+As an alternative, the CE can be emulated by sessions on :ref:`access interfaces <access-interface>`,
+for example static :ref:`IPoE <ipoe>` sessions with one session per attachment circuit,
+which allows testing many services without one network interface per service.
+
+In this case, the streams are bound to the CE sessions with the
+``stream-group-id`` of the access configuration and support the directions
+``upstream``, ``downstream`` and ``both``:
+
+* **PE to CE** (downstream) is sent from the emulated PE interface
+  (``network-interface``) as Ethernet over MPLS with the label resolved from
+  the BGP route, as for RAW streams, and verified by the session receiving it.
+  The destination IP address is the session address. The customer
+  destination MAC must be the MAC address of the session, which is learned
+  with ``vpws-arp`` from the ARP or neighbor solicitation requests of the
+  session for its gateway (``network-ipv4-address``) or set with
+  ``destination-mac``.
+* **CE to PE** (upstream) is sent by the session to its gateway, which is the
+  ``network-ipv4-address`` of the stream answered by ``vpws-arp``, and received
+  by the emulated PE interface as Ethernet over MPLS. Use ``rx-control-word``
+  if the DUT adds the control word, and ``rx-label1`` to verify the label
+  advertised by the BNG Blaster.
+
+All options that change the encapsulation of the PE to CE traffic
+(``bgp-*``, ``vpws-*``, ``tx-control-word`` and ``tx-label*``) apply to the
+downstream direction only. The customer VLAN priority of the upstream
+direction is set with ``vlan-priority`` and of the downstream direction with
+``vpws-vlan-priority``.
+
+RAW streams received on access interfaces are not verified, as those are
+verified by the receiving session. Therefore, CE sessions with bound streams
+are required to verify PE to CE traffic on access interfaces.
+
+.. code-block:: json
+
+    {
+        "interfaces": {
+            "network": [
+                {
+                    "interface": "eth1",
+                    "address": "10.0.1.2/24",
+                    "gateway": "10.0.1.1"
+                }
+            ],
+            "access": [
+                {
+                    "interface": "eth2",
+                    "type": "ipoe",
+                    "outer-vlan": 100,
+                    "address": "192.0.2.2",
+                    "gateway": "192.0.2.1",
+                    "ipv6": false,
+                    "dhcp": false,
+                    "dhcpv6": false,
+                    "stream-group-id": 1,
+                    "network-interface": "eth1"
+                }
+            ]
+        },
+        "streams": [
+            {
+                "name": "E-LINE",
+                "stream-group-id": 1,
+                "type": "ipv4",
+                "direction": "both",
+                "pps": 100,
+                "network-interface": "eth1",
+                "network-ipv4-address": "192.0.2.1",
+                "bgp-evpn-rd": "10.0.0.1:100",
+                "bgp-evpn-ethernet-tag": 100,
+                "vpws-arp": true,
+                "rx-control-word": true
+            }
+        ]
+    }
+
 EVPN Routes
 ~~~~~~~~~~~
 

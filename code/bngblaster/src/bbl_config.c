@@ -3490,10 +3490,6 @@ json_parse_stream_vpws(json_t *stream, bbl_stream_config_s *stream_config)
     if(value) {
         stream_config->tx_control_word = json_boolean_value(value);
     }
-    if(stream_config->stream_group_id) {
-        fprintf(stderr, "JSON config error: Invalid value for stream->stream-group-id (EVPN VPWS, E-LAN and L2VPN require RAW streams)\n");
-        return false;
-    }
     JSON_OBJ_GET_NUMBER(stream, value, "stream", "vpws-vlan", 1, 4094);
     if(value) {
         stream_config->vpws_vlan = json_number_value(value);
