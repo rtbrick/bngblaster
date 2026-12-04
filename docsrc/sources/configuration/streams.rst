@@ -111,8 +111,12 @@
 | **network-ipv6-address**       | | Overwrite network interface IPv6 address.                      |
 +--------------------------------+------------------------------------------------------------------+
 | **destination-ipv4-address**   | | Overwrite the IPv4 destination address.                        |
+|                                | | Upstream streams to the address of another session are         |
+|                                | | session to session streams (see Traffic Streams).              |
 +--------------------------------+------------------------------------------------------------------+
 | **destination-ipv6-address**   | | Overwrite the IPv6 destination address.                        |
+|                                | | Upstream streams to the address of another session are         |
+|                                | | session to session streams (see Traffic Streams).              |
 +--------------------------------+------------------------------------------------------------------+
 | **access-ipv4-source-address** | | Overwrite the access IPv4 source address (client).             |
 |                                | | This option can be used to test the BNG RPF functionality      |

@@ -168,7 +168,7 @@ typedef struct bbl_stream_args_
 /* Flags used in rx_flags only (values shared with TX only flags). */
 #define STREAM_FLAG_RX_NAT          (1 << 0) /* upstream NAT stream (RX copy) */
 #define STREAM_FLAG_RX_RESET        (1 << 1) /* reset requested by the main thread */
-#define STREAM_FLAG_RX_SESSION      (1 << 2) /* RAW stream received by session rx_session_id */
+#define STREAM_FLAG_RX_SESSION      (1 << 2) /* RAW or session to session stream received by session rx_session_id */
 
 /* RX interface type flags (rx_flags), exactly one is set if
  * the RX interface union below is valid. The type never changes
@@ -240,7 +240,8 @@ typedef struct bbl_stream_
     /* Expected session of verified session traffic received on access
      * interfaces (STREAM_FLAG_SESSION_TRAFFIC set in rx_flags), RX copy
      * to avoid reading TX cache lines and the session per packet, or
-     * receiving session of RAW streams (STREAM_FLAG_RX_SESSION). */
+     * receiving session of RAW and session to session streams
+     * (STREAM_FLAG_RX_SESSION). */
     uint32_t rx_session_id;
     uint16_t rx_session_outer_vlan;
     uint16_t rx_session_inner_vlan;

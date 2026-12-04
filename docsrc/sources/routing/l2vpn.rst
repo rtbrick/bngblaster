@@ -124,11 +124,14 @@ can be verified with ``rx-label1`` (or ``rx-label2`` with transport label).
         "vpws-vlan": 300
     }
 
-L2VPN streams can also be bound to sessions emulating the CE as described in
+The CE can also be emulated by sessions as described in
 :ref:`EVPN CE sessions <evpn>`, which allows testing many L2VPNs with one
-static IPoE session per attachment circuit. The PE to CE traffic is verified
-by the session and the CE to PE traffic by the emulated PE interface. Each
-L2VPN requires its own stream group, as the CE IDs are configured per stream.
+static IPoE session per attachment circuit. RAW L2VPN streams (PE to CE only)
+are received by the session with the customer destination MAC address
+(``rx-session-id``). L2VPN streams bound to the sessions support both
+directions, the PE to CE traffic is verified by the session and the CE to PE
+traffic by the emulated PE interface. Each L2VPN requires its own stream
+group, as the CE IDs are configured per stream.
 
 .. code-block:: json
 

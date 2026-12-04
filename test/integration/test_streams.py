@@ -427,3 +427,53 @@ def test_raw_stream_rx_session(local_veth, bbl, link):
     none = stream_info(instance, "NONE")
     assert none["tx-packets"] > 20 and none["rx-packets"] == 0 and "rx-session-id" not in none, none
     assert instance.terminate(EXIT_TIMEOUT) == 0
+
+
+@pytest.mark.parametrize("link", [{}, {"rx-threads": 1}], ids=["main", "rx-thread"])
+def test_session_to_session_stream(local_veth, bbl, link):
+    """Upstream streams to the address of another session are verified by
+    the receiving session (rx-session-id) and counted in its statistics.
+    Linux routes between the session VLANs as hairpinning BNG."""
+    ns = local_veth.ns
+    ns.exec(["sysctl", "-qw", "net.ipv4.ip_forward=1"])
+    for vlan in (100, 200):
+        vlan_if = "%s.%d" % (local_veth.if1, vlan)
+        ns.exec(["ip", "link", "add", "link", local_veth.if1, "name", vlan_if, "type", "vlan", "id", str(vlan)])
+        ns.exec(["ip", "addr", "add", "10.0.%d.254/24" % (vlan // 100), "dev", vlan_if])
+        ns.exec(["ip", "link", "set", vlan_if, "up"])
+    access = {"interface": local_veth.if2, "type": "ipoe", "ipv6": False}
+    config = {
+        "interfaces": {
+            "links": [dict({"interface": local_veth.if2}, **link)],
+            "access": [
+                dict(access, **{"outer-vlan": 100, "address": "10.0.1.1", "gateway": "10.0.1.254",
+                                "stream-group-id": 1}),
+                dict(access, **{"outer-vlan": 200, "address": "10.0.2.1", "gateway": "10.0.2.254",
+                                "stream-group-id": 2})
+            ]
+        },
+        "sessions": {"count": 2},
+        "dhcp": {"enable": False},
+        "streams": [
+            {"name": "A-B", "stream-group-id": 1, "type": "ipv4", "direction": "upstream", "pps": 20,
+             "destination-ipv4-address": "10.0.2.1"},
+            {"name": "B-A", "stream-group-id": 2, "type": "ipv4", "direction": "upstream", "pps": 20,
+             "destination-ipv4-address": "10.0.1.1"}
+        ]
+    }
+    instance = bbl(config)
+    wait_until(lambda: stream_info(instance, "A-B")["verified"] and stream_info(instance, "B-A")["verified"],
+               20, message="session to session streams verified")
+    time.sleep(2)
+    infos = {name: stream_info(instance, name) for name in ("A-B", "B-A")}
+    sessions = {}
+    for session_id in (1, 2):
+        sessions[session_id] = instance.ctrl("session-info", **{"session-id": session_id})["session-info"]
+    addresses = {s["ipv4-address"]: session_id for session_id, s in sessions.items()}
+    for name, address in (("A-B", "10.0.2.1"), ("B-A", "10.0.1.1")):
+        info = infos[name]
+        assert info["rx-interface"] == local_veth.if2, info
+        assert info["rx-session-id"] == addresses[address], info
+        assert info["rx-packets"] > 20 and info["rx-loss"] == 0, info
+        assert sessions[addresses[address]]["rx-packets"] >= info["rx-packets"] - 20, sessions
+    assert instance.terminate(EXIT_TIMEOUT) == 0

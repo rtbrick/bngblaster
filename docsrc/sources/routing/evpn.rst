@@ -100,15 +100,18 @@ as soon as the session is established.
 CE Sessions
 ~~~~~~~~~~~
 
-The streams of EVPN VPWS, E-LAN and :ref:`BGP L2VPN <l2vpn>` services are
-usually RAW streams with the CE emulated by a second network interface.
-As an alternative, the CE can be emulated by sessions on :ref:`access interfaces <access-interface>`,
-for example static :ref:`IPoE <ipoe>` sessions with one session per attachment circuit,
+The CE of EVPN VPWS, E-LAN and :ref:`BGP L2VPN <l2vpn>` services can be
+emulated by a second network interface or by sessions on
+:ref:`access interfaces <access-interface>`, for example static
+:ref:`IPoE <ipoe>` sessions with one session per attachment circuit,
 which allows testing many services without one network interface per service.
 
-In this case, the streams are bound to the CE sessions with the
-``stream-group-id`` of the access configuration and support the directions
-``upstream``, ``downstream`` and ``both``:
+RAW streams (PE to CE only) are received by any CE session with the customer
+destination MAC address, which is shown as ``rx-session-id`` in the stream
+output (see :ref:`RAW streams <streams>`).
+
+Streams bound to the CE sessions with the ``stream-group-id`` of the access
+configuration support the directions ``upstream``, ``downstream`` and ``both``:
 
 * **PE to CE** (downstream) is sent from the emulated PE interface
   (``network-interface``) as Ethernet over MPLS with the label resolved from
@@ -130,9 +133,8 @@ downstream direction only. The customer VLAN priority of the upstream
 direction is set with ``vlan-priority`` and of the downstream direction with
 ``vpws-vlan-priority``.
 
-RAW streams can also be received by CE sessions, which are then shown
-as ``rx-session-id`` in the stream output. The downstream direction of
-streams bound to CE sessions is verified to be received by the bound session.
+The downstream direction of streams bound to CE sessions is verified with
+the MAC address of the bound session.
 
 .. code-block:: json
 

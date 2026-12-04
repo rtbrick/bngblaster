@@ -102,15 +102,19 @@ bbl_stream_build_access_pppoe_packet(bbl_stream_s *stream)
      * - "network-interface" from stream section
      * - "network-interface" from access interface section
      * - first network interface from network section (default)
+     *
+     * The network interface is only required for the default destination
+     * address, streams with destination address can be sent without (e.g.
+     * session to session traffic).
      */
     bbl_network_interface_s *network_interface;
     if(config->network_interface) {
         network_interface = bbl_network_interface_get(config->network_interface);
+        if(!network_interface) {
+            return false;
+        }
     } else {
         network_interface = session->network_interface;
-    }
-    if(!network_interface) {
-        return false;
     }
 
     eth.dst = session->server_mac;
@@ -155,8 +159,10 @@ bbl_stream_build_access_pppoe_packet(bbl_stream_s *stream)
                     ipv4.dst = MOCK_IP_LOCAL;
                 } else if(stream->config->ipv4_network_address) {
                     ipv4.dst = stream->config->ipv4_network_address;
-                } else {
+                } else if(network_interface) {
                     ipv4.dst = network_interface->ip.address;
+                } else {
+                    return false;
                 }
             }
             if(config->ipv4_df) {
@@ -194,8 +200,10 @@ bbl_stream_build_access_pppoe_packet(bbl_stream_s *stream)
             } else {
                 if(*(uint64_t*)stream->config->ipv6_network_address) {
                     ipv6.dst = stream->config->ipv6_network_address;
-                } else {
+                } else if(network_interface) {
                     ipv6.dst = network_interface->ip6.address;
+                } else {
+                    return false;
                 }
             }
             ipv6.ttl = config->ttl;
@@ -597,15 +605,19 @@ bbl_stream_build_access_ipoe_packet(bbl_stream_s *stream)
      * - "network-interface" from stream section
      * - "network-interface" from access interface section
      * - first network interface from network section (default)
+     *
+     * The network interface is only required for the default destination
+     * address, streams with destination address can be sent without (e.g.
+     * session to session traffic).
      */
     bbl_network_interface_s *network_interface;
     if(config->network_interface) {
         network_interface = bbl_network_interface_get(config->network_interface);
+        if(!network_interface) {
+            return false;
+        }
     } else {
         network_interface = session->network_interface;
-    }
-    if(!network_interface) {
-        return false;
     }
 
     eth.dst = session->server_mac;
@@ -645,8 +657,10 @@ bbl_stream_build_access_ipoe_packet(bbl_stream_s *stream)
             } else {
                 if(stream->config->ipv4_network_address) {
                     ipv4.dst = stream->config->ipv4_network_address;
-                } else {
+                } else if(network_interface) {
                     ipv4.dst = network_interface->ip.address;
+                } else {
+                    return false;
                 }
             }
             if(config->ipv4_df) {
@@ -684,8 +698,10 @@ bbl_stream_build_access_ipoe_packet(bbl_stream_s *stream)
             } else {
                 if(*(uint64_t*)stream->config->ipv6_network_address) {
                     ipv6.dst = stream->config->ipv6_network_address;
-                } else {
+                } else if(network_interface) {
                     ipv6.dst = network_interface->ip6.address;
+                } else {
+                    return false;
                 }
             }
             ipv6.ttl = config->ttl;
@@ -1615,8 +1631,8 @@ bbl_stream_rx_stats(bbl_stream_s *stream, uint64_t packets, uint64_t bytes, uint
     rx_type = bbl_stream_rx_interface_get(stream, &rx_interface);
     if(rx_type == STREAM_FLAG_ACCESS) {
         access_interface = rx_interface;
-        if(!session && (__atomic_load_n(&stream->rx_flags, __ATOMIC_ACQUIRE) & STREAM_FLAG_RX_SESSION)) {
-            /* RAW stream, counted by the receiving session. */
+        if(__atomic_load_n(&stream->rx_flags, __ATOMIC_ACQUIRE) & STREAM_FLAG_RX_SESSION) {
+            /* RAW or session to session stream, counted by the receiving session. */
             session = bbl_session_get(__atomic_load_n(&stream->rx_session_id, __ATOMIC_RELAXED));
         }
         access_interface->stats.stream_rx += packets;
@@ -3329,7 +3345,7 @@ bbl_stream_rx_session_get(uint8_t *dst)
     return session;
 }
 
-/* RAW stream received by another session than before. */
+/* RAW or session to session stream received by another session than before. */
 static bool __attribute__((noinline))
 bbl_stream_rx_session_change(bbl_stream_s *stream, bbl_ethernet_header_s *eth)
 {
@@ -3463,9 +3479,10 @@ bbl_stream_rx(bbl_ethernet_header_s *eth, uint8_t *mac)
                 if(memcmp(mac, eth->dst, ETH_ADDR_LEN) != 0) {
                     return NULL;
                 }
-            } else if(!stream->session) {
-                /* RAW stream received on an access interface,
-                 * verified by the receiving session. */
+            } else if(!stream->session ||
+                      (stream->direction == BBL_DIRECTION_UP && !(stream->tx_flags & STREAM_FLAG_SESSION_TRAFFIC))) {
+                /* RAW stream or session to session stream (upstream received
+                 * on an access interface), verified by the receiving session. */
                 session = bbl_stream_rx_session_get(eth->dst);
                 if(!session) {
                     return NULL;
@@ -3709,7 +3726,7 @@ bbl_stream_json(bbl_stream_s *stream, bool debug)
             json_object_set_new(root, "rx-interface-changes", json_integer(stream->rx_interface_changes));
             json_object_set_new(root, "rx-interface-changed-epoch", json_integer(stream->rx_interface_changed_epoch));
         }
-        if(!stream->session && (__atomic_load_n(&stream->rx_flags, __ATOMIC_ACQUIRE) & STREAM_FLAG_RX_SESSION)) {
+        if(__atomic_load_n(&stream->rx_flags, __ATOMIC_ACQUIRE) & STREAM_FLAG_RX_SESSION) {
             json_object_set_new(root, "rx-session-id", json_integer(__atomic_load_n(&stream->rx_session_id, __ATOMIC_RELAXED)));
             if(stream->rx_session_changes) {
                 json_object_set_new(root, "rx-session-changes", json_integer(stream->rx_session_changes));

@@ -162,6 +162,76 @@ If ``destination-ipv4-address`` is set to a multicast IP address (224.0.0.0 - 23
 the BNG Blaster will set the destination MAC address to the corresponding
 multicast MAC address automatically. For unicast traffic the network gateway MAC address is used.
 
+Session to Session Streams
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Traffic between sessions is tested with upstream streams sent to the
+address of another session (``destination-ipv4-address`` or
+``destination-ipv6-address``), which the DUT must route back to the
+access side (subscriber to subscriber forwarding, often disabled by default).
+
+Upstream streams received on access interfaces are verified by the session
+with the destination MAC address of the packets, shown as ``rx-session-id`` in
+the stream output and counted in the RX statistics of this session. If the
+receiving session changes, the ``rx-session-changes`` counter is incremented
+and ``rx-session-changed-epoch`` stores the time of the last change. Packets
+not received by an established session are not counted.
+
+The destination address is the same for all sessions of the stream group, so
+this is typically used with static addresses, for example static
+:ref:`IPoE <ipoe>` sessions with one stream group per session. A network
+interface is not required for streams with destination address.
+
+.. code-block:: json
+
+    {
+        "interfaces": {
+            "access": [
+                {
+                    "interface": "eth1",
+                    "type": "ipoe",
+                    "outer-vlan": 100,
+                    "address": "10.0.1.1",
+                    "gateway": "10.0.1.254",
+                    "ipv6": false,
+                    "dhcp": false,
+                    "stream-group-id": 1
+                },
+                {
+                    "interface": "eth1",
+                    "type": "ipoe",
+                    "outer-vlan": 200,
+                    "address": "10.0.2.1",
+                    "gateway": "10.0.2.254",
+                    "ipv6": false,
+                    "dhcp": false,
+                    "stream-group-id": 2
+                }
+            ]
+        },
+        "sessions": {
+            "count": 2
+        },
+        "streams": [
+            {
+                "name": "A-B",
+                "stream-group-id": 1,
+                "type": "ipv4",
+                "direction": "upstream",
+                "pps": 100,
+                "destination-ipv4-address": "10.0.2.1"
+            },
+            {
+                "name": "B-A",
+                "stream-group-id": 2,
+                "type": "ipv4",
+                "direction": "upstream",
+                "pps": 100,
+                "destination-ipv4-address": "10.0.1.1"
+            }
+        ]
+    }
+
 TCP RAW Streams
 ~~~~~~~~~~~~~~~
 
