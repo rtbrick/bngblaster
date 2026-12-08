@@ -236,12 +236,23 @@ timer_smear_bucket_internal(timer_bucket_s *timer_bucket)
     struct timespec now, diff, step;
     long step_nsec;
 
-    /* Found the bucket. Next compute the timespan 
-     * between now and last timer. */
     last_timer = CIRCLEQ_LAST(&timer_bucket->timer_qhead);
     if(timer_bucket->timers > 1 && last_timer) {
         clock_gettime(CLOCK_MONOTONIC, &now);
-        timespec_sub(&diff, &last_timer->expire, &now);
+        if(last_timer->periodic) {
+            /* Periodic timers are smeared over the full interval. The
+             * timespan up to the last timer shrinks with the time passed
+             * since its start (e.g. startup after adding millions of
+             * stream timers) and is zero once it is overdue, which would
+             * cluster all timers for good, as most periodic timers keep
+             * their phase. */
+            diff.tv_sec = timer_bucket->sec;
+            diff.tv_nsec = timer_bucket->nsec;
+        } else {
+            /* Smear one-shot timers between now and the last timer,
+             * to not delay them. */
+            timespec_sub(&diff, &last_timer->expire, &now);
+        }
         step_nsec = (diff.tv_sec * 1e9 + diff.tv_nsec) / (timer_bucket->timers); /* calculate smear step */
         step.tv_sec = step_nsec / 1e9;
         step.tv_nsec = step_nsec - (step.tv_sec * 1e9);

@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdarg.h>
 #include <setjmp.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -363,6 +364,45 @@ test_timer_smear_preserves_bucket_membership(void **state)
 }
 
 static void
+test_timer_smear_periodic_full_interval(void **state)
+{
+    timer_root_s *root = *state;
+    timer_s *timer[4] = {NULL};
+    struct timespec now, delta;
+    char name[16];
+    int i;
+
+    /* Periodic timers already overdue when smeared (e.g. after a long
+     * startup) are spread over the full interval instead of all
+     * expiring at once. */
+    for(i = 0; i < 4; i++) {
+        snprintf(name, sizeof(name), "SMEAR-P%d", i);
+        timer_add_periodic(root, &timer[i], name, 10, 0, NULL, none_cb);
+        assert_non_null(timer[i]);
+        timer[i]->expire.tv_sec -= 20;
+    }
+
+    timer_smear_bucket(root, 10, 0);
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    for(i = 0; i < 4; i++) {
+        timespec_sub(&delta, &timer[i]->expire, &now);
+        assert_true(delta.tv_sec >= (i + 1) * 10 / 4 - 1);
+        assert_true(delta.tv_sec <= (i + 1) * 10 / 4);
+    }
+    for(i = 1; i < 4; i++) {
+        timespec_sub(&delta, &timer[i]->expire, &timer[i-1]->expire);
+        assert_int_equal(delta.tv_sec, 2);
+        assert_true((unsigned long)delta.tv_nsec > 490 * MSEC);
+        assert_true((unsigned long)delta.tv_nsec < 510 * MSEC);
+    }
+    for(i = 0; i < 4; i++) {
+        timer_del(timer[i]);
+    }
+    timer_walk(root);
+}
+
+static void
 test_timer_nsec_normalized(void **state)
 {
     timer_root_s *root = *state;
@@ -433,6 +473,9 @@ main(void)
                                         setup_timer_root,
                                         teardown_timer_root),
         cmocka_unit_test_setup_teardown(test_timer_smear_preserves_bucket_membership,
+                                        setup_timer_root,
+                                        teardown_timer_root),
+        cmocka_unit_test_setup_teardown(test_timer_smear_periodic_full_interval,
                                         setup_timer_root,
                                         teardown_timer_root),
         cmocka_unit_test_setup_teardown(test_timer_nsec_normalized,
