@@ -5,8 +5,8 @@
 project = 'BNG Blaster'
 copyright = '2020-2026, RtBrick, Inc.'
 author = 'Christian Giese'
-release = '1.1'
-version = '1.1.X'
+release = '1.3'
+version = '1.3.X'
 
 # -- General configuration
 
