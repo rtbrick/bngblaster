@@ -1,5 +1,3 @@
-
-
 <!DOCTYPE html>
 <html class="writer-html5" lang="en" data-content_root="../">
 <head>
@@ -8,15 +6,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ISIS &mdash; BNG Blaster 1.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=80d5e7a1" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=86f27845" />
+      <link rel="stylesheet" type="text/css" href="../_static/tabs.css?v=a5c4661c" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=d3fa0a67" />
 
   
-      <script src="../_static/jquery.js?v=5d32c60e"></script>
-      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
-      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
-      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+  
+        <script src="../_static/jquery.js?v=8dae8fb0"></script>
+        <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
+        <script src="../_static/doctools.js?v=888ff710"></script>
+        <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -36,6 +36,9 @@
             BNG Blaster
               <img src="../_static/rtbrick_neu.png" class="logo" alt="Logo"/>
           </a>
+              <div class="version">
+                1.1.X
+              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
     <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
@@ -763,13 +766,13 @@ support native mode with larger interface MTUs (e.g. i40e above 3046 bytes).</p>
 <p>The 802.3 length field can’t describe frames with more than 1500 bytes, so PDUs
 that don’t fit are sent with the LLC header in an Ethernet II frame with ethertype
 0x8870. PDUs up to 1497 bytes are still sent as 802.3 frames. Both formats are
-accepted. This has been tested with FRR and Junos. FRR sizes hellos, CSNP and PSNP based on
+accepted. This has been tested with FRR. FRR sizes hellos, CSNP and PSNP based on
 the interface MTU, so <code class="docutils literal notranslate"><span class="pre">max-pdu-size</span></code> must be at least the interface MTU of FRR minus
 3 bytes. Disabling hello padding in FRR is not sufficient, as CSNP and PSNP can still
 exceed the limit of the BNG Blaster, which is the case if a large LSDB is synchronized
-with the default <code class="docutils literal notranslate"><span class="pre">max-pdu-size</span></code> and an interface MTU above 1500. Junos requires
-<code class="docutils literal notranslate"><span class="pre">family</span> <span class="pre">iso</span> <span class="pre">mtu</span></code> as well as <code class="docutils literal notranslate"><span class="pre">max-lsp-size</span></code> and <code class="docutils literal notranslate"><span class="pre">max-hello-size</span></code>. Junos limits its own CSNP and PSNP to
-1400 bytes (<code class="docutils literal notranslate"><span class="pre">max-snp-size</span></code>), but accepts larger CSNP. The neighbor must support the
+with the default <code class="docutils literal notranslate"><span class="pre">max-pdu-size</span></code> and an interface MTU above 1500. Other implementations
+may require the IS-IS MTU, the LSP size and the hello size to be configured explicitly,
+and may limit their own CSNP and PSNP to a smaller size. The neighbor must support the
 format too, and all routers in the area should use the same LSP size, as LSPs are
 flooded unchanged.</p>
 <p>The LSPs generated with <code class="docutils literal notranslate"><span class="pre">lspgen</span></code> are limited by <code class="docutils literal notranslate"><span class="pre">--lsp-buffer-size</span></code>.</p>

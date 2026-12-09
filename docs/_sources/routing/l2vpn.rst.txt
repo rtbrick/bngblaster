@@ -124,6 +124,33 @@ can be verified with ``rx-label1`` (or ``rx-label2`` with transport label).
         "vpws-vlan": 300
     }
 
+The CE can also be emulated by sessions as described in
+:ref:`EVPN CE sessions <evpn>`, which allows testing many L2VPNs with one
+static IPoE session per attachment circuit. RAW L2VPN streams (PE to CE only)
+are received by the session with the customer destination MAC address
+(``rx-session-id``). L2VPN streams bound to the sessions support both
+directions, the PE to CE traffic is verified by the session and the CE to PE
+traffic by the emulated PE interface. Each L2VPN requires its own stream
+group, as the CE IDs are configured per stream.
+
+.. code-block:: json
+
+    {
+        "name": "L2VPN",
+        "stream-group-id": 1,
+        "type": "ipv4",
+        "direction": "both",
+        "pps": 100,
+        "network-interface": "eth1",
+        "network-ipv4-address": "192.0.2.1",
+        "bgp-l2vpn-rd": "10.0.0.1:300",
+        "bgp-l2vpn-ce-id": 1,
+        "bgp-l2vpn-local-ce-id": 2,
+        "vpws-vlan": 300,
+        "vpws-arp": true,
+        "rx-control-word": true
+    }
+
 The label blocks of the emulated PE are generated with ``bgpupdate --l2vpn``,
 with one label block for the local CE ``--ce-id`` per L2VPN instance
 (``--service-num``). The label block covers the remote CE IDs

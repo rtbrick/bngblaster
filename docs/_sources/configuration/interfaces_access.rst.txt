@@ -162,11 +162,25 @@
 | **i1-step**                       | | Iterator **{i1}** step per session.                                |
 |                                   | | Default: 1 Range: 0 - 4294967295                                   |
 +-----------------------------------+----------------------------------------------------------------------+
+| **i1-max**                        | | Iterator **{i1}** max value. If the next value would exceed        |
+|                                   | | the max value, the iterator wraps to the start value.              |
+|                                   | | Default: 4294967295 Range: 0 - 4294967295                          |
++-----------------------------------+----------------------------------------------------------------------+
+| **i1-repeat**                     | | Iterator **{i1}** sessions per value before the next step.         |
+|                                   | | Default: 1 Range: 1 - 4294967295                                   |
++-----------------------------------+----------------------------------------------------------------------+
 | **i2-start**                      | | Iterator **{i2}** start value.                                     |
 |                                   | | Default: 1 Range: 0 - 4294967295                                   |
 +-----------------------------------+----------------------------------------------------------------------+
 | **i2-step**                       | | Iterator **{i2}** step per session.                                |
 |                                   | | Default: 1 Range: 0 - 4294967295                                   |
++-----------------------------------+----------------------------------------------------------------------+
+| **i2-max**                        | | Iterator **{i2}** max value. If the next value would exceed        |
+|                                   | | the max value, the iterator wraps to the start value.              |
+|                                   | | Default: 4294967295 Range: 0 - 4294967295                          |
++-----------------------------------+----------------------------------------------------------------------+
+| **i2-repeat**                     | | Iterator **{i2}** sessions per value before the next step.         |
+|                                   | | Default: 1 Range: 1 - 4294967295                                   |
 +-----------------------------------+----------------------------------------------------------------------+
 | **monkey**                        | | Enable monkey testing.                                             |
 |                                   | | Default: false                                                     |
@@ -175,6 +189,11 @@
 |                                   | | Default: 0 Range: 0 - 10000000                                     |
 +-----------------------------------+----------------------------------------------------------------------+
 | **session-traffic-autostart**     | | Overwrite session-traffic autostart.                               |
++-----------------------------------+----------------------------------------------------------------------+
+| **autostart**                     | | Overwrite sessions autostart (sessions->autostart) for the         |
+|                                   | | sessions of this access interface. Sessions which are not started  |
+|                                   | | automatically can be started with the session-start command,       |
+|                                   | | e.g. per session-group-id.                                         |
 +-----------------------------------+----------------------------------------------------------------------+
 | **session-group-id**              | | Set session group identifier.                                      |
 |                                   | | Default: 0 Range: 0 - 65535                                        |
@@ -191,7 +210,10 @@
 | **l2tp-client-group-id**          | | Set L2TP client group identifier (LAC mode, requires               |
 |                                   | | ``"type": "pppol2tp"``).  Sessions on this access interface are    |
 |                                   | | spread evenly across all ``l2tp-client`` entries with the same     |
-|                                   | | ``group-id``.                                                      |
+|                                   | | ``group-id``. PPPoL2TP sessions are not sent over the access       |
+|                                   | | interface, VLANs are optional and used only as session             |
+|                                   | | identifiers. Without VLAN ranges, the number of sessions is        |
+|                                   | | limited only by the session count or ``session-limit``.            |
 |                                   | | Default: 0 Range: 0 - 65535                                        |
 +-----------------------------------+----------------------------------------------------------------------+
 | **http-client-group-id**          | | Set HTTP group identifier.                                         |

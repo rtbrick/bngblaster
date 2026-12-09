@@ -1,5 +1,3 @@
-
-
 <!DOCTYPE html>
 <html class="writer-html5" lang="en" data-content_root="../">
 <head>
@@ -8,15 +6,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BFD &mdash; BNG Blaster 1.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=80d5e7a1" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=86f27845" />
+      <link rel="stylesheet" type="text/css" href="../_static/tabs.css?v=a5c4661c" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=d3fa0a67" />
 
   
-      <script src="../_static/jquery.js?v=5d32c60e"></script>
-      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
-      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
-      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+  
+        <script src="../_static/jquery.js?v=8dae8fb0"></script>
+        <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
+        <script src="../_static/doctools.js?v=888ff710"></script>
+        <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -36,6 +36,9 @@
             BNG Blaster
               <img src="../_static/rtbrick_neu.png" class="logo" alt="Logo"/>
           </a>
+              <div class="version">
+                1.1.X
+              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
     <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
@@ -465,8 +468,8 @@ network interface until the first packet of the peer is received.</p>
 <ul class="simple">
 <li><p>Each session has a unique non-zero local discriminator. Received packets are
 demultiplexed by the your discriminator field, or by interface, source and
-destination address if it is zero (<span class="target" id="index-6"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.3"><strong>RFC 5880 Section 6.3</strong></a>).</p></li>
-<li><p>All reception checks of <span class="target" id="index-7"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.8.6"><strong>RFC 5880 Section 6.8.6</strong></a> are applied. Single-hop
+destination address if it is zero (<span class="target" id="index-6"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.3"><strong>RFC 5880#section-6.3</strong></a>).</p></li>
+<li><p>All reception checks of <span class="target" id="index-7"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.8.6"><strong>RFC 5880#section-6.8.6</strong></a> are applied. Single-hop
 packets are accepted with TTL or hop limit 255 only, multi-hop packets with
 at least <code class="docutils literal notranslate"><span class="pre">min-ttl</span></code> (default 254). All packets are sent with TTL or hop limit 255
 and a source port between 49152 and 65535, which is unique per session.</p></li>
@@ -474,7 +477,7 @@ and a source port between 49152 and 65535, which is unique per session.</p></li>
 Changed timers of a session in state Up (e.g. after the session came up or via
 <code class="docutils literal notranslate"><span class="pre">bfd-session-update</span></code>) start a poll sequence. The new TX interval is used after
 the poll sequence terminated if it is longer, a shorter one immediately
-(<span class="target" id="index-8"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.8.3"><strong>RFC 5880 Section 6.8.3</strong></a>).</p></li>
+(<span class="target" id="index-8"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.8.3"><strong>RFC 5880#section-6.8.3</strong></a>).</p></li>
 <li><p>The TX interval is reduced by a random jitter of 0 to 25 % (10 to 25 % with
 multiplier 1), the detection time is the remote multiplier times the larger of
 the local required min RX interval and the remote desired min TX interval.</p></li>
@@ -482,7 +485,7 @@ the local required min RX interval and the remote desired min TX interval.</p></
 <em>neighbor signaled session down</em> (3) or <em>administratively down</em> (7).</p></li>
 <li><p>With authentication, the sequence number of keyed MD5 and SHA1 is incremented
 with every packet. Packets with an unexpected authentication type, key ID,
-key or a sequence number outside of the window of <span class="target" id="index-9"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.7"><strong>RFC 5880 Section 6.7</strong></a>
+key or a sequence number outside of the window of <span class="target" id="index-9"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.7"><strong>RFC 5880#section-6.7</strong></a>
 are dropped and counted as <code class="docutils literal notranslate"><span class="pre">rx-auth-errors</span></code>.</p></li>
 <li><p>At the end of the test, all sessions are set to AdminDown, which is signaled
 to the peers before the routing protocols are torn down.</p></li>
@@ -495,7 +498,7 @@ BNG Blaster detects a timeout.</p></li>
 <li><p>FRR requires <code class="docutils literal notranslate"><span class="pre">local-address</span></code> for single-hop sessions to IPv6 link-local peers,
 otherwise it sends from its global address, which does not match the session.</p></li>
 <li><p>FRR ignores packets with your discriminator zero, which the BNG Blaster sends after
-a detection timeout (<span class="target" id="index-10"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.8.1"><strong>RFC 5880 Section 6.8.1</strong></a>), so FRR detects a timeout as well.</p></li>
+a detection timeout (<span class="target" id="index-10"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc5880.html#section-6.8.1"><strong>RFC 5880#section-6.8.1</strong></a>), so FRR detects a timeout as well.</p></li>
 </ul>
 <p>BFD runs in the main thread of the BNG Blaster with one TX and one detection
 timer per session. 1000 sessions with 100 ms intervals (10000 packets per second

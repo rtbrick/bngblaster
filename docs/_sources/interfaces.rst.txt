@@ -137,8 +137,13 @@ Link Aggregation (LAG)
 The BNG Blaster supports link aggregation (LAG) with and without
 LACP. The created LAG interface can be used as the parent interface link
 for all kinds of interface functions. The member links support RX threads
-(``rx-threads``) but no TX threads, so ``tx-threads`` must not be configured
-for LAG members.
+(``rx-threads``) and TX threads (``tx-threads``) with all I/O modes.
+
+The traffic streams of a LAG interface are distributed over the active member
+links and, with TX threads, over the TX threads of each member link. If the
+active member links change, the streams are distributed again, while the TX
+threads of the member links pause for this moment. Control traffic of the
+LAG interface is sent over the first active member link.
 
 With LACP, a member link starts collecting once the partner is in sync and
 distributing (state ``Up``) once the partner collects as well, as defined
@@ -303,13 +308,59 @@ in the configuration to distinguish between them.
     }
 
 
-Double-tagged or QinQ configurations for network interfaces are partially supported, 
-allowing for an additional inner VLAN and optional QinQ when an outer VLAN is already 
-in place. However, a key constraint remains: the outer VLAN must be unique for each link. 
-While you can configure VLAN pairs such as ``100:1`` and ``101:2``, you cannot assign 
-both ``100:1`` and ``100:2`` to the same link interface. Additionally, network interface 
-referencing continues to be based solely on the name and outer VLAN; for example, ``eth1`` 
-with outer VLAN ``200`` and inner VLAN ``1`` is still referenced as ``eth1:200``.
+Network interfaces can be double-tagged by an additional inner VLAN
+(``inner-vlan``), optionally with QinQ (``qinq``) for the outer VLAN.
+Multiple network interfaces on the same link can share an outer VLAN
+if each of them has a different inner VLAN, for example ``100:1`` and
+``100:2``. Such network interfaces are referenced by name, outer VLAN
+and inner VLAN, for example ``eth1:100:1`` and ``eth1:100:2``, and
+receive only traffic of their own inner VLAN. A network interface with
+a unique outer VLAN on its link is still named by link and outer VLAN,
+for example ``eth1`` with outer VLAN ``200`` and inner VLAN ``1`` as
+``eth1:200``, and receives traffic of this outer VLAN with any inner
+VLAN. It can be referenced as ``eth1:200:1`` as well, so that
+``<link>:<outer>:<inner>`` references any double-tagged network
+interface. An outer VLAN shared by multiple network interfaces can not
+be used by a single-tagged network interface on the same link.
+
+.. code-block:: json
+
+    {
+        "interfaces": {
+            "network": [
+                {
+                    "interface": "eth1",
+                    "address": "10.100.1.1/24",
+                    "gateway": "10.100.1.2",
+                    "vlan": 100,
+                    "inner-vlan": 1
+                },
+                {
+                    "interface": "eth1",
+                    "address": "10.100.2.1/24",
+                    "gateway": "10.100.2.2",
+                    "vlan": 100,
+                    "inner-vlan": 2
+                }
+            ]
+        },
+        "streams": [
+            {
+                "name": "S1",
+                "type": "ipv4",
+                "pps": 10,
+                "network-interface": "eth1:100:1",
+                "destination-ipv4-address": "10.100.1.2"
+            },
+            {
+                "name": "S2",
+                "type": "ipv4",
+                "pps": 10,
+                "network-interface": "eth1:100:2",
+                "destination-ipv4-address": "10.100.2.2"
+            }
+        ]
+    }
 
 Address Announcements
 """""""""""""""""""""
@@ -501,6 +552,21 @@ new session. The variable ``{session}`` is incremented per-interface section. Th
 variables ``{outer-vlan}`` and ``{inner-vlan}`` will be replaced with the corresponding
 VLAN identifier or 0 if not defined. The two variables ``{i1}`` and ``{i2}`` are 
 configurable per-interface sections with user-defined start values and steps. 
+Each value is used for ``i1-repeat`` / ``i2-repeat`` sessions before the next step,
+and the iterator wraps to the start value if the next value would exceed
+``i1-max`` / ``i2-max``. The following example creates the agent-circuit-id
+``eth 1/1/1`` to ``eth 1/1/48`` for the first 48 sessions, followed by
+``eth 1/2/1`` to ``eth 1/2/48`` and so on.
+
+.. code-block:: json
+
+    {
+        "agent-circuit-id": "eth 1/{i2}/{i1}",
+        "i1-start": 1,
+        "i1-max": 48,
+        "i2-start": 1,
+        "i2-repeat": 48
+    }
 
 The BNG Blaster supports the VLAN mode ``1:1`` (default) and ``N:1``. The first one
 assigns a dedicated VLAN per subscriber. The VLAN mode ``N:1`` assigns one VLAN to N 

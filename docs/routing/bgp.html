@@ -1,5 +1,3 @@
-
-
 <!DOCTYPE html>
 <html class="writer-html5" lang="en" data-content_root="../">
 <head>
@@ -8,15 +6,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BGP &mdash; BNG Blaster 1.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=80d5e7a1" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=86f27845" />
+      <link rel="stylesheet" type="text/css" href="../_static/tabs.css?v=a5c4661c" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=d3fa0a67" />
 
   
-      <script src="../_static/jquery.js?v=5d32c60e"></script>
-      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
-      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
-      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+  
+        <script src="../_static/jquery.js?v=8dae8fb0"></script>
+        <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
+        <script src="../_static/doctools.js?v=888ff710"></script>
+        <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -36,6 +36,9 @@
             BNG Blaster
               <img src="../_static/rtbrick_neu.png" class="logo" alt="Logo"/>
           </a>
+              <div class="version">
+                1.1.X
+              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
     <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
@@ -62,6 +65,7 @@
 <li class="toctree-l3"><a class="reference internal" href="#bgp-l2vpn">BGP L2VPN</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#raw-update-files">RAW Update Files</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#bgp-raw-update-generator">BGP RAW Update Generator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#mrt-files">MRT Files</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#bgp-convergence-testing">BGP Convergence Testing</a></li>
 </ul>
 </li>
@@ -149,7 +153,7 @@ by a network operator.</p>
 <p>Every configured BGP peer both actively connects and passively listens on
 TCP port 179, matching real router behavior. If the peer also connects
 towards BNG Blaster at the same time, the resulting connection collision is
-resolved automatically per <span class="target" id="index-0"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc4271.html#section-6.8"><strong>RFC 4271 Section 6.8</strong></a> by comparing BGP
+resolved automatically per <span class="target" id="index-0"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc4271.html#section-6.8"><strong>RFC 4271#section-6.8</strong></a> by comparing BGP
 Identifiers, with the losing TCP connection closed via a NOTIFICATION
 (Cease, Connection Collision Resolution).</p>
 <table class="docutils align-default">
@@ -480,10 +484,11 @@ as AS_TRANS (23456).</p>
 <p>With <code class="docutils literal notranslate"><span class="pre">learn-routes</span></code> enabled, the BNG Blaster learns all EVPN routes
 received from the peer, which can be displayed with the <code class="docutils literal notranslate"><span class="pre">bgp-evpn-routes</span></code>
 <a class="reference internal" href="../api/index.html#api"><span class="std std-ref">command</span></a>. EVPN routes are used to resolve the labels of traffic
-streams for L3 EVPN, EVPN VPWS (E-LINE) and EVPN E-LAN services. The routes
-of an emulated PE are generated with <code class="docutils literal notranslate"><span class="pre">bgpupdate</span> <span class="pre">--evpn-vpws</span></code> or
-<code class="docutils literal notranslate"><span class="pre">bgpupdate</span> <span class="pre">--evpn-elan</span></code>. See <a class="reference internal" href="evpn.html#evpn"><span class="std std-ref">EVPN</span></a> for details and how
-to test EVPN services.</p>
+streams for L3 EVPN, EVPN VPWS (E-LINE) and EVPN E-LAN services with MPLS
+or VXLAN encapsulation. The routes of an emulated PE are generated with
+<code class="docutils literal notranslate"><span class="pre">bgpupdate</span> <span class="pre">--evpn-vpws</span></code>, <code class="docutils literal notranslate"><span class="pre">bgpupdate</span> <span class="pre">--evpn-elan</span></code> or
+<code class="docutils literal notranslate"><span class="pre">bgpupdate</span> <span class="pre">--evpn-prefix</span></code> (<code class="docutils literal notranslate"><span class="pre">--vni</span></code> for VXLAN). See <a class="reference internal" href="evpn.html#evpn"><span class="std std-ref">EVPN</span></a>
+for details and how to test EVPN services.</p>
 </section>
 <section id="bgp-l2vpn">
 <h2>BGP L2VPN<a class="headerlink" href="#bgp-l2vpn" title="Link to this heading"></a></h2>
@@ -530,8 +535,8 @@ but not limited to update messages.</p>
 </pre></div>
 </div>
 <p>Those files can be created using the included BGP RAW update generator
-script <code class="docutils literal notranslate"><span class="pre">bgpupdate</span></code> or manually using libraries like scapy or converters
-from PCAP or MRT files.</p>
+script <code class="docutils literal notranslate"><span class="pre">bgpupdate</span></code>, also from real routing tables in MRT files (see
+<a class="reference internal" href="#mrt-files">MRT Files</a>), or manually using libraries like scapy.</p>
 <p>The configured <code class="docutils literal notranslate"><span class="pre">raw-update-file</span></code> under the BGP session is loaded
 during BNG Blaster startup phase and sent as soon as the session is
 established.</p>
@@ -593,8 +598,8 @@ using them.</p>
 <p>The BGP RAW update generator is a simple tool to generate BGP RAW update
 streams for use with the BNG Blaster.</p>
 <div class="highlight-none notranslate"><div class="highlight"><pre><span></span>$ bgpupdate --help
-usage: bgpupdate [-h] [-a ASN] -n ADDRESS [-N N] [-p PREFIX] [-P N] [-m LABEL]
-                 [-M N] [-l LOCAL_PREF] [-f FILE] [-w] [-s STREAMS]
+usage: bgpupdate [-h] [-a ASN] [-n ADDRESS] [-N N] [-p PREFIX] [-P N]
+                 [-m LABEL] [-M N] [-l LOCAL_PREF] [-f FILE] [-w] [-s STREAMS]
                  [--med MED] [--stream-tx-label LABEL]
                  [--stream-tx-inner-label LABEL] [--stream-rx-label LABEL]
                  [--stream-rx-label-num N] [--stream-pps N]
@@ -605,16 +610,24 @@ usage: bgpupdate [-h] [-a ASN] -n ADDRESS [-N N] [-p PREFIX] [-P N] [-m LABEL]
                  [--rd-increment] [--rt RT] [--rt-increment] [--esi ESI]
                  [--service-id ID] [--service-num N] [--mtu MTU]
                  [--control-word] [--primary] [--backup] [--encap-mpls]
-                 [--stream-ce-interface IFACE] [--stream-ce-vlan VLAN]
-                 [--stream-vpws-vlan VLAN] [--stream-vpws-inner-vlan VLAN]
-                 [--stream-vpws-qinq] [--stream-vpws-arp]
-                 [--stream-evpn-rd RD] [--stream-evpn-service-id ID]
-                 [--stream-destination-mac MAC] [--stream-pe-address ADDRESS]
-                 [--stream-ce-address ADDRESS] [--evpn-elan]
-                 [--ethernet-tag TAG] [--mac MAC] [--l2vpn] [--ce-id ID]
+                 [--vni VNI] [--stream-ce-interface IFACE]
+                 [--stream-ce-vlan VLAN] [--stream-vpws-vlan VLAN]
+                 [--stream-vpws-inner-vlan VLAN] [--stream-vpws-qinq]
+                 [--stream-vpws-arp] [--stream-evpn-rd RD]
+                 [--stream-evpn-service-id ID] [--stream-destination-mac MAC]
+                 [--stream-pe-address ADDRESS] [--stream-ce-address ADDRESS]
+                 [--evpn-elan] [--ethernet-tag TAG] [--mac MAC]
+                 [--evpn-prefix] [--router-mac MAC] [--l2vpn] [--ce-id ID]
                  [--label-block-offset N] [--label-block-size N]
                  [--encapsulation {ethernet-vlan,ethernet}]
-                 [--stream-l2vpn-rd RD] [--stream-l2vpn-ce-id ID]
+                 [--stream-l2vpn-rd RD] [--stream-l2vpn-ce-id ID] [--mrt FILE]
+                 [--mrt-list-peers] [--mrt-peer-index N]
+                 [--mrt-peer-ip ADDRESS] [--mrt-peer-asn ASN]
+                 [--mrt-afi {ipv4,ipv6,both}] [--mrt-next-hop-ipv6 ADDRESS]
+                 [--mrt-max-prefixes N] [--mrt-ipv4-max-length LEN]
+                 [--mrt-ipv6-max-length LEN]
+                 [--mrt-pack {attributes,adjacent,none}] [--mrt-skip-as-set]
+                 [--mrt-strip-communities] [--mrt-stream-num N]
 
 The BGP RAW update generator is a simple tool to generate BGP RAW update
 streams for use with the BNG Blaster.
@@ -624,7 +637,8 @@ options:
   -a ASN, --asn ASN     autonomous system number (repeat for an AS path of up
                         to 255 ASNs)
   -n ADDRESS, --next-hop-base ADDRESS
-                        next-hop base address (IPv4 or IPv6)
+                        next-hop base address (IPv4 or IPv6), required except
+                        with --mrt-list-peers
   -N N, --next-hop-num N
                         next-hop count
   -p PREFIX, --prefix-base PREFIX
@@ -677,6 +691,8 @@ EVPN VPWS (E-LINE):
   --primary             set primary flag (P flag)
   --backup              set backup flag (B flag)
   --encap-mpls          add MPLS encapsulation extended community
+  --vni VNI             VXLAN encapsulation (RFC 8365) with VNI base
+                        (incremented per service) instead of MPLS labels
   --stream-ce-interface IFACE
                         stream CE interface (CE to PE streams)
   --stream-ce-vlan VLAN
@@ -704,13 +720,23 @@ EVPN VPWS (E-LINE):
 
 EVPN E-LAN:
   EVPN E-LAN routes use the --rd, --rt, --esi, --service-num, --encap-mpls,
-  --control-word and --stream-* options of EVPN VPWS, where --stream-vpws-*
-  sets the customer VLAN
+  --vni, --control-word and --stream-* options of EVPN VPWS, where --stream-
+  vpws-* sets the customer VLAN
 
   --evpn-elan           generate EVPN E-LAN IMET (route type 3) and MAC/IP
                         routes (route type 2)
   --ethernet-tag TAG    ethernet tag (default 0)
   --mac MAC             MAC address advertised per EVI (e.g. PE interface MAC)
+
+EVPN IP prefix (L3 EVPN):
+  EVPN IP prefix routes (route type 5) of one IP-VRF for the prefixes -p/-P
+  use the --rd, --rt, --esi, --ethernet-tag, --encap-mpls, --vni and
+  --stream-ce-*, --stream-rx-label options, CE to PE streams are generated
+  per prefix
+
+  --evpn-prefix         generate EVPN IP prefix routes (route type 5)
+  --router-mac MAC      router&#39;s MAC extended community (required with --vni,
+                        e.g. PE interface MAC)
 
 BGP L2VPN (RFC 6624):
   BGP L2VPN routes use the --rd, --rt, --rd-increment, --rt-increment,
@@ -727,6 +753,39 @@ BGP L2VPN (RFC 6624):
   --stream-l2vpn-rd RD  route distinguisher of DUT routes (PE to CE streams)
   --stream-l2vpn-ce-id ID
                         DUT CE ID
+
+MRT (RFC 6396):
+  BGP updates with the routes of one peer in a TABLE_DUMP_V2 RIB dump (e.g.
+  RIPE RIS bview files), using the -n, -a, -l, --med, -f, -w, --end-of-rib,
+  --append, --pcap and stream options. The AS path of the peer is prepended
+  with -a, NEXT_HOP, LOCAL_PREF, MED and route reflection attributes are
+  replaced or removed.
+
+  --mrt FILE            MRT RIB dump (plain, gzip or bzip2)
+  --mrt-list-peers      list peers with IPv4 and IPv6 prefix count
+  --mrt-peer-index N    select peer by index
+  --mrt-peer-ip ADDRESS
+                        select peer by address
+  --mrt-peer-asn ASN    select peer by ASN
+  --mrt-afi {ipv4,ipv6,both}
+                        address families (default ipv4)
+  --mrt-next-hop-ipv6 ADDRESS
+                        IPv6 next-hop (default -n if IPv6)
+  --mrt-max-prefixes N  maximum prefix count
+  --mrt-ipv4-max-length LEN
+                        skip IPv4 prefixes longer than LEN
+  --mrt-ipv6-max-length LEN
+                        skip IPv6 prefixes longer than LEN
+  --mrt-pack {attributes,adjacent,none}
+                        pack prefixes with the same path attributes into
+                        updates (default), only adjacent prefixes of the dump
+                        with the same path attributes, or one prefix per
+                        update
+  --mrt-skip-as-set     skip routes with AS_SET (deprecated, RFC 9774)
+  --mrt-strip-communities
+                        remove standard, extended and large communities
+  --mrt-stream-num N    streams (-s) to evenly sampled prefixes per address
+                        family (default 100)
 </pre></div>
 </div>
 <p>The Python BGP RAW update generator is a Python script that uses
@@ -756,6 +815,99 @@ bgpupdate -f test.bgp -a 65001 -l 100 -n 10.0.0.1 -N 1000 -m 2 -p fc66:2::/48 -P
 </pre></div>
 </div>
 <p>There are several options supported to further define the traffic streams like PPS and expected RX labels.</p>
+</section>
+<section id="mrt-files">
+<h2>MRT Files<a class="headerlink" href="#mrt-files" title="Link to this heading"></a></h2>
+<p>The BGP RAW update generator can also generate updates from real routing
+tables in MRT RIB dumps (TABLE_DUMP_V2, RFC 6396), which provides realistic
+attribute variety (AS paths, communities and large communities) compared
+to generated prefixes with identical attributes. The routes of one peer of
+the route collector are used, so that the updates correspond to a real BGP
+feed.</p>
+<p>Public RIB dumps are provided for example by the <a class="reference external" href="https://ris.ripe.net/docs/route-collectors">RIPE NCC Routing Information
+Service (RIS)</a> and the
+<a class="reference external" href="https://www.routeviews.org">University of Oregon Route Views Project</a>,
+with route collectors at many Internet exchange points, like <code class="docutils literal notranslate"><span class="pre">rrc03</span></code>
+(Amsterdam) or <code class="docutils literal notranslate"><span class="pre">rrc12</span></code> (Frankfurt). The RIS RIB dumps (<code class="docutils literal notranslate"><span class="pre">bview</span></code>) are
+created every 8 hours. Plain, gzip and bzip2 compressed files are supported.</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>curl -O https://data.ris.ripe.net/rrc12/latest-bview.gz
+</pre></div>
+</div>
+<p>The option <code class="docutils literal notranslate"><span class="pre">--mrt-list-peers</span></code> lists the peers of the route collector
+with their IPv4 and IPv6 prefix count to select a peer with a full table.</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>$ bgpupdate --mrt latest-bview.gz --mrt-list-peers
+ index  address                                         asn        ipv4        ipv6
+     0  80.81.192.1                                   64500     1126073           0
+     1  2001:db8::1                                   64500           0      270884
+...
+</pre></div>
+</div>
+<p>The peer is selected with <code class="docutils literal notranslate"><span class="pre">--mrt-peer-index</span></code>, <code class="docutils literal notranslate"><span class="pre">--mrt-peer-ip</span></code> or
+<code class="docutils literal notranslate"><span class="pre">--mrt-peer-asn</span></code> (if unique). Route collectors usually have separate
+IPv4 and IPv6 sessions with a peer, so IPv4 and IPv6 routes are generated
+from two peers with <code class="docutils literal notranslate"><span class="pre">--mrt-afi</span></code> and appended into one file.</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>bgpupdate --mrt latest-bview.gz --mrt-peer-index 0 -n 10.0.0.1 -a 65001 -f table.bgp --end-of-rib
+bgpupdate --mrt latest-bview.gz --mrt-peer-index 1 --mrt-afi ipv6 -n fc00::1 -a 65001 -f table.bgp --append --end-of-rib
+</pre></div>
+</div>
+<p>The path attributes of the peer are changed as follows:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">NEXT_HOP</span></code> and <code class="docutils literal notranslate"><span class="pre">MP_REACH_NLRI</span></code> are replaced with the next-hop <code class="docutils literal notranslate"><span class="pre">-n</span></code> (or
+<code class="docutils literal notranslate"><span class="pre">--mrt-next-hop-ipv6</span></code> for IPv6 routes with IPv4 <code class="docutils literal notranslate"><span class="pre">-n</span></code>).</p></li>
+<li><p>The ASNs <code class="docutils literal notranslate"><span class="pre">-a</span></code> are prepended to the AS path of the peer, which is required
+for eBGP sessions (first AS of the AS path).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">LOCAL_PREF</span></code> and <code class="docutils literal notranslate"><span class="pre">MED</span></code> are removed or set with <code class="docutils literal notranslate"><span class="pre">-l</span></code> and <code class="docutils literal notranslate"><span class="pre">--med</span></code>.</p></li>
+<li><p>Route reflection attributes (<code class="docutils literal notranslate"><span class="pre">ORIGINATOR_ID</span></code> and <code class="docutils literal notranslate"><span class="pre">CLUSTER_LIST</span></code>),
+<code class="docutils literal notranslate"><span class="pre">AS4_PATH</span></code>, <code class="docutils literal notranslate"><span class="pre">AS4_AGGREGATOR</span></code>, <code class="docutils literal notranslate"><span class="pre">ATTR_SET</span></code> and other optional
+non-transitive attributes are removed. The AS paths in RIB dumps are
+always 4-octet, as supported by the BNG Blaster.</p></li>
+<li><p>Communities, extended and large communities are kept, unless
+<code class="docutils literal notranslate"><span class="pre">--mrt-strip-communities</span></code> is set.</p></li>
+</ul>
+<p>RIB dumps do not contain the original update messages of the peer, so the
+packing of the prefixes into updates (up to 4096 bytes) is selected with
+<code class="docutils literal notranslate"><span class="pre">--mrt-pack</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">attributes</span></code> (default): all prefixes with the same path attributes are
+packed, similar to the initial table transfer of a router.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">adjacent</span></code>: only adjacent prefixes of the dump (ordered by prefix) with the
+same path attributes are packed. This results in about 1.9 prefixes per
+update for a full table, similar to the 2.2 prefixes per update of the
+real update stream of route collectors.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">none</span></code>: each prefix is sent in its own update.</p></li>
+</ul>
+<table class="docutils align-default" id="id2">
+<caption><span class="caption-text">Full IPv4 table of a RIS peer (1.1 million prefixes)</span><a class="headerlink" href="#id2" title="Link to this table"></a></caption>
+<thead>
+<tr class="row-odd"><th class="head"><p><code class="docutils literal notranslate"><span class="pre">--mrt-pack</span></code></p></th>
+<th class="head"><p>Updates</p></th>
+<th class="head"><p>File size</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">attributes</span></code></p></td>
+<td><p>158880</p></td>
+<td><p>17 MB</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">adjacent</span></code></p></td>
+<td><p>604909</p></td>
+<td><p>52 MB</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">none</span></code></p></td>
+<td><p>1126073</p></td>
+<td><p>93 MB</p></td>
+</tr>
+</tbody>
+</table>
+<p>Routes with <code class="docutils literal notranslate"><span class="pre">AS_SET</span></code> are kept as received, the option <code class="docutils literal notranslate"><span class="pre">--mrt-skip-as-set</span></code>
+removes those routes, which are treated as withdraw by many implementations
+following the deprecation of <code class="docutils literal notranslate"><span class="pre">AS_SET</span></code> (RFC 9774). The options
+<code class="docutils literal notranslate"><span class="pre">--mrt-ipv4-max-length</span></code>, <code class="docutils literal notranslate"><span class="pre">--mrt-ipv6-max-length</span></code> and
+<code class="docutils literal notranslate"><span class="pre">--mrt-max-prefixes</span></code> limit the routes, <code class="docutils literal notranslate"><span class="pre">-w</span></code> generates the withdraw of all
+routes. With <code class="docutils literal notranslate"><span class="pre">-s</span></code>, traffic streams are generated for <code class="docutils literal notranslate"><span class="pre">--mrt-stream-num</span></code>
+(default 100) evenly sampled prefixes per address family.</p>
+<p>Generating a full IPv4 table of a RIS peer (1.1 million prefixes with
+160000 different path attribute sets) takes less than a minute.</p>
 </section>
 <section id="bgp-convergence-testing">
 <h2>BGP Convergence Testing<a class="headerlink" href="#bgp-convergence-testing" title="Link to this heading"></a></h2>

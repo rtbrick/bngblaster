@@ -1,5 +1,3 @@
-
-
 <!DOCTYPE html>
 <html class="writer-html5" lang="en" data-content_root="../">
 <head>
@@ -8,15 +6,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>&lt;no title&gt; &mdash; BNG Blaster 1.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=80d5e7a1" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=86f27845" />
+      <link rel="stylesheet" type="text/css" href="../_static/tabs.css?v=a5c4661c" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=d3fa0a67" />
 
   
-      <script src="../_static/jquery.js?v=5d32c60e"></script>
-      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
-      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
-      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+  
+        <script src="../_static/jquery.js?v=8dae8fb0"></script>
+        <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
+        <script src="../_static/doctools.js?v=888ff710"></script>
+        <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" /> 
@@ -34,6 +34,9 @@
             BNG Blaster
               <img src="../_static/rtbrick_neu.png" class="logo" alt="Logo"/>
           </a>
+              <div class="version">
+                1.1.X
+              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
     <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
@@ -104,6 +107,8 @@
 <tr class="row-odd"><td><p><strong>stream-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Stream group identifier.</div>
+<div class="line">EVPN VPWS, E-LAN and L2VPN streams can be RAW streams or bound</div>
+<div class="line">to sessions emulating the CE (see EVPN and BGP L2VPN).</div>
 <div class="line">Default: 0 (raw) Range: 0 - 65535</div>
 </div>
 </td>
@@ -313,12 +318,16 @@
 <tr class="row-even"><td><p><strong>destination-ipv4-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Overwrite the IPv4 destination address.</div>
+<div class="line">Upstream streams to the address of another session are</div>
+<div class="line">session to session streams (see Traffic Streams).</div>
 </div>
 </td>
 </tr>
 <tr class="row-odd"><td><p><strong>destination-ipv6-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Overwrite the IPv6 destination address.</div>
+<div class="line">Upstream streams to the address of another session are</div>
+<div class="line">session to session streams (see Traffic Streams).</div>
 </div>
 </td>
 </tr>
@@ -411,19 +420,27 @@
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>ldp-ipv4-lookup-address</strong></p></td>
+<tr class="row-even"><td><p><strong>rx-vni</strong></p></td>
+<td><div class="line-block">
+<div class="line">Expected receive VXLAN network identifier (VNI) of traffic</div>
+<div class="line">received as VXLAN (e.g. EVPN VXLAN).</div>
+<div class="line">Range: 0 - 16777215</div>
+</div>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>ldp-ipv4-lookup-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Dynamically resolve outer label.</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>ldp-ipv6-lookup-address</strong></p></td>
+<tr class="row-even"><td><p><strong>ldp-ipv6-lookup-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Dynamically resolve outer label.</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>bgp-evpn-rd</strong></p></td>
+<tr class="row-odd"><td><p><strong>bgp-evpn-rd</strong></p></td>
 <td><div class="line-block">
 <div class="line">Dynamically resolve inner label from a BGP EVPN route</div>
 <div class="line">with this route distinguisher (e.g. 65001:100 or 10.0.0.1:5).</div>
@@ -432,19 +449,19 @@
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>bgp-evpn-ethernet-tag</strong></p></td>
+<tr class="row-even"><td><p><strong>bgp-evpn-ethernet-tag</strong></p></td>
 <td><div class="line-block">
 <div class="line">Ethernet tag of the BGP EVPN route. Without bgp-evpn-mac and</div>
 <div class="line">bgp-evpn-prefix, the label of the Ethernet A-D per EVI route</div>
 <div class="line">(type 1) is used for EVPN VPWS (E-LINE) where stream packets</div>
 <div class="line">are sent as Ethernet over MPLS to the destination-mac.</div>
-<div class="line">EVPN VPWS requires this option to be set explicitly, RAW</div>
-<div class="line">streams and destination-mac (unless vpws-arp is enabled).</div>
+<div class="line">EVPN VPWS requires this option to be set explicitly and</div>
+<div class="line">destination-mac (unless vpws-arp is enabled).</div>
 <div class="line">Default: 0 Range: 0 - 4294967295 (max 4294967294 for VPWS)</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>bgp-evpn-esi</strong></p></td>
+<tr class="row-odd"><td><p><strong>bgp-evpn-esi</strong></p></td>
 <td><div class="line-block">
 <div class="line">ESI of the Ethernet A-D route (type 1). Not supported with</div>
 <div class="line">bgp-evpn-mac or bgp-evpn-prefix.</div>
@@ -452,7 +469,7 @@
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>vpws-vlan</strong></p></td>
+<tr class="row-even"><td><p><strong>vpws-vlan</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer VLAN within the EVPN VPWS, E-LAN or L2VPN service.</div>
 <div class="line">All vpws-* options require EVPN VPWS, E-LAN or L2VPN.</div>
@@ -460,7 +477,7 @@
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>vpws-inner-vlan</strong></p></td>
+<tr class="row-odd"><td><p><strong>vpws-inner-vlan</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer inner VLAN within the EVPN VPWS, E-LAN or L2VPN</div>
 <div class="line">service.</div>
@@ -469,21 +486,21 @@
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>vpws-vlan-priority</strong></p></td>
+<tr class="row-even"><td><p><strong>vpws-vlan-priority</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer VLAN priority. Requires vpws-vlan.</div>
 <div class="line">Default: 0 Range: 0 - 7</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>vpws-inner-vlan-priority</strong></p></td>
+<tr class="row-odd"><td><p><strong>vpws-inner-vlan-priority</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer inner VLAN priority. Requires vpws-inner-vlan.</div>
 <div class="line">Default: 0 Range: 0 - 7</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>vpws-qinq</strong></p></td>
+<tr class="row-even"><td><p><strong>vpws-qinq</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer outer VLAN ethertype 0x88a8 instead of 0x8100.</div>
 <div class="line">Requires vpws-vlan.</div>
@@ -491,7 +508,7 @@
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>vpws-arp</strong></p></td>
+<tr class="row-odd"><td><p><strong>vpws-arp</strong></p></td>
 <td><div class="line-block">
 <div class="line">Reply to ARP, IPv6 neighbor solicitation and ICMP/ICMPv6</div>
 <div class="line">echo requests for the network-ipv4-address or</div>
@@ -504,7 +521,7 @@
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>rx-control-word</strong></p></td>
+<tr class="row-even"><td><p><strong>rx-control-word</strong></p></td>
 <td><div class="line-block">
 <div class="line">Expect pseudowire control word for received Ethernet over</div>
 <div class="line">MPLS traffic (e.g. EVPN VPWS or E-LAN).</div>
@@ -512,13 +529,22 @@
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>tx-control-word</strong></p></td>
+<tr class="row-odd"><td><p><strong>tx-control-word</strong></p></td>
 <td><div class="line-block">
 <div class="line">Send pseudowire control word for EVPN VPWS, E-LAN or L2VPN</div>
 <div class="line">traffic. EVPN VPWS and L2VPN streams add the control word also</div>
 <div class="line">if requested by the remote PE, which is not signaled for EVPN</div>
 <div class="line">E-LAN.</div>
 <div class="line">Default: false</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>vxlan-source-address</strong></p></td>
+<td><div class="line-block">
+<div class="line">Outer IPv4 source address (local VTEP) of EVPN streams sent</div>
+<div class="line">as VXLAN, which should be the BGP next-hop of the routes</div>
+<div class="line">advertised by the BNG Blaster. Requires bgp-evpn-rd.</div>
+<div class="line">Default: local address of the BGP session of the route</div>
 </div>
 </td>
 </tr>
@@ -529,7 +555,7 @@
 <div class="line">advertisement route (type 2) of this MAC address (known</div>
 <div class="line">unicast) or the ingress replication label of the IMET route</div>
 <div class="line">(type 3) with the same route distinguisher and Ethernet tag</div>
-<div class="line">(unknown unicast). Requires RAW streams. Not supported with</div>
+<div class="line">(unknown unicast). Not supported with</div>
 <div class="line">bgp-evpn-mac, bgp-evpn-prefix or bgp-evpn-esi.</div>
 <div class="line">Default: false</div>
 </div>
@@ -541,7 +567,7 @@
 <div class="line">label block (RFC 6624) of the remote CE with this route</div>
 <div class="line">distinguisher. Stream packets are sent as Ethernet over MPLS</div>
 <div class="line">to the destination-mac (unless vpws-arp is enabled). Requires</div>
-<div class="line">a BGP session with learn-routes and family l2vpn, RAW streams,</div>
+<div class="line">a BGP session with learn-routes and family l2vpn,</div>
 <div class="line">bgp-l2vpn-ce-id and bgp-l2vpn-local-ce-id. Not supported with</div>
 <div class="line">bgp-evpn-rd or tx-label2.</div>
 </div>

@@ -1,5 +1,3 @@
-
-
 <!DOCTYPE html>
 <html class="writer-html5" lang="en" data-content_root="../">
 <head>
@@ -8,15 +6,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Configuration &mdash; BNG Blaster 1.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=80d5e7a1" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=86f27845" />
+      <link rel="stylesheet" type="text/css" href="../_static/tabs.css?v=a5c4661c" />
       <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=d3fa0a67" />
 
   
-      <script src="../_static/jquery.js?v=5d32c60e"></script>
-      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
-      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
-      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+  
+        <script src="../_static/jquery.js?v=8dae8fb0"></script>
+        <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="../_static/documentation_options.js?v=56dcb7b8"></script>
+        <script src="../_static/doctools.js?v=888ff710"></script>
+        <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -36,6 +36,9 @@
             BNG Blaster
               <img src="../_static/rtbrick_neu.png" class="logo" alt="Logo"/>
           </a>
+              <div class="version">
+                1.1.X
+              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
     <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
@@ -178,7 +181,9 @@ starting from 1 and incremented for every new session. The variable <strong>{ses
 is incremented per-interface section. The variables <strong>{outer-vlan}</strong> and <strong>{inner-vlan}</strong>
 will be replaced with the corresponding VLAN identifier or 0 if not defined.
 The two variables <strong>{i1}</strong> and <strong>{i2}</strong> are configurable per-interface sections
-with user-defined start values and steps.</p>
+with user-defined start values and steps. Each value is used for <strong>i1-repeat</strong> /
+<strong>i2-repeat</strong> sessions before the next step, and the iterator wraps to the start
+value if the next value would exceed <strong>i1-max</strong> / <strong>i2-max</strong>.</p>
 <div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
 <span class="w">    </span><span class="nt">&quot;username&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;user{session-global}@rtbrick.com&quot;</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">&quot;agent-circuit-id&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;0.0.0.0/0.0.0.0 eth {outer-vlan}:{inner-vlan}&quot;</span><span class="p">,</span>
@@ -592,10 +597,6 @@ for interface links referenced by interface functions.</p>
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>Multithreaded TX is not supported for LAG member interfaces!</p>
-</div>
 </section>
 <section id="network-interfaces">
 <h3>Network Interfaces<a class="headerlink" href="#network-interfaces" title="Link to this heading"></a></h3>
@@ -667,6 +668,8 @@ for interface links referenced by interface functions.</p>
 <td><div class="line-block">
 <div class="line">Network interface inner VLAN.</div>
 <div class="line">Requires <strong>vlan</strong>.</div>
+<div class="line">Network interfaces on the same link can share the outer <strong>vlan</strong></div>
+<div class="line">with different inner VLANs (<a class="reference internal" href="../interfaces.html#network-interface"><span class="std std-ref">Network Interfaces</span></a>).</div>
 <div class="line">Default: 0 (single/untagged)</div>
 </div>
 </td>
@@ -1371,6 +1374,21 @@ for interface links referenced by interface functions.</p>
 </div>
 </td>
 </tr>
+<tr class="row-even"><td><p><strong>i1-max</strong></p></td>
+<td><div class="line-block">
+<div class="line">Iterator <strong>{i1}</strong> max value. If the next value would exceed</div>
+<div class="line">the max value, the iterator wraps to the start value.</div>
+<div class="line">Default: 4294967295 Range: 0 - 4294967295</div>
+</div>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>i1-repeat</strong></p></td>
+<td><div class="line-block">
+<div class="line">Iterator <strong>{i1}</strong> sessions per value before the next step.</div>
+<div class="line">Default: 1 Range: 1 - 4294967295</div>
+</div>
+</td>
+</tr>
 <tr class="row-even"><td><p><strong>i2-start</strong></p></td>
 <td><div class="line-block">
 <div class="line">Iterator <strong>{i2}</strong> start value.</div>
@@ -1382,6 +1400,21 @@ for interface links referenced by interface functions.</p>
 <td><div class="line-block">
 <div class="line">Iterator <strong>{i2}</strong> step per session.</div>
 <div class="line">Default: 1 Range: 0 - 4294967295</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>i2-max</strong></p></td>
+<td><div class="line-block">
+<div class="line">Iterator <strong>{i2}</strong> max value. If the next value would exceed</div>
+<div class="line">the max value, the iterator wraps to the start value.</div>
+<div class="line">Default: 4294967295 Range: 0 - 4294967295</div>
+</div>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>i2-repeat</strong></p></td>
+<td><div class="line-block">
+<div class="line">Iterator <strong>{i2}</strong> sessions per value before the next step.</div>
+<div class="line">Default: 1 Range: 1 - 4294967295</div>
 </div>
 </td>
 </tr>
@@ -1405,52 +1438,64 @@ for interface links referenced by interface functions.</p>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>session-group-id</strong></p></td>
+<tr class="row-odd"><td><p><strong>autostart</strong></p></td>
+<td><div class="line-block">
+<div class="line">Overwrite sessions autostart (sessions-&gt;autostart) for the</div>
+<div class="line">sessions of this access interface. Sessions which are not started</div>
+<div class="line">automatically can be started with the session-start command,</div>
+<div class="line">e.g. per session-group-id.</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>session-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Set session group identifier.</div>
 <div class="line">Default: 0 Range: 0 - 65535</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>stream-group-id</strong></p></td>
+<tr class="row-odd"><td><p><strong>stream-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Set stream group identifier.</div>
 <div class="line">Default: 0 Range: 0 - 65535</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>arp-client-group-id</strong></p></td>
+<tr class="row-even"><td><p><strong>arp-client-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Set ARP group identifier.</div>
 <div class="line">Default: 0 Range: 0 - 65535</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>icmp-client-group-id</strong></p></td>
+<tr class="row-odd"><td><p><strong>icmp-client-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Set ICMP group identifier.</div>
 <div class="line">Default: 0 Range: 0 - 65535</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>l2tp-client-group-id</strong></p></td>
+<tr class="row-even"><td><p><strong>l2tp-client-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Set L2TP client group identifier (LAC mode, requires</div>
 <div class="line"><code class="docutils literal notranslate"><span class="pre">&quot;type&quot;:</span> <span class="pre">&quot;pppol2tp&quot;</span></code>).  Sessions on this access interface are</div>
 <div class="line">spread evenly across all <code class="docutils literal notranslate"><span class="pre">l2tp-client</span></code> entries with the same</div>
-<div class="line"><code class="docutils literal notranslate"><span class="pre">group-id</span></code>.</div>
+<div class="line"><code class="docutils literal notranslate"><span class="pre">group-id</span></code>. PPPoL2TP sessions are not sent over the access</div>
+<div class="line">interface, VLANs are optional and used only as session</div>
+<div class="line">identifiers. Without VLAN ranges, the number of sessions is</div>
+<div class="line">limited only by the session count or <code class="docutils literal notranslate"><span class="pre">session-limit</span></code>.</div>
 <div class="line">Default: 0 Range: 0 - 65535</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>http-client-group-id</strong></p></td>
+<tr class="row-odd"><td><p><strong>http-client-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Set HTTP group identifier.</div>
 <div class="line">Default: 0 Range: 0 - 65535</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>tun</strong></p></td>
+<tr class="row-even"><td><p><strong>tun</strong></p></td>
 <td><div class="line-block">
 <div class="line">Create a dedicated TUN interface for each session. Use this option</div>
 <div class="line">with caution since it can significantly impact scalability.</div>
@@ -1497,6 +1542,17 @@ forwarding and header enrichment.</p>
 <td><div class="line-block">
 <div class="line">Overwrite the A10NSP MAC address.</div>
 <div class="line">Default: <cite>parent interface/link MAC address</cite></div>
+</div>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>session-lookup</strong></p></td>
+<td><div class="line-block">
+<div class="line">Session lookup for received packets (mac or agent-remote-id).</div>
+<div class="line">With mac, the session is derived from the client MAC address.</div>
+<div class="line">With agent-remote-id, PPPoE discovery is mapped by the</div>
+<div class="line">Agent-Remote-Id and session packets by the assigned PPPoE</div>
+<div class="line">session-id (PPPoE only).</div>
+<div class="line">Default: mac</div>
 </div>
 </td>
 </tr>
@@ -1554,7 +1610,7 @@ forwarding and header enrichment.</p>
 </tr>
 <tr class="row-odd"><td><p><strong>reconnect</strong></p></td>
 <td><div class="line-block">
-<div class="line">Automatically reconnect sessions (PPPoE and IPoE).</div>
+<div class="line">Automatically reconnect sessions (PPPoE, PPPoL2TP and IPoE).</div>
 <div class="line">Default: false</div>
 </div>
 </td>
@@ -1562,6 +1618,7 @@ forwarding and header enrichment.</p>
 <tr class="row-even"><td><p><strong>autostart</strong></p></td>
 <td><div class="line-block">
 <div class="line">Start sessions automatically.</div>
+<div class="line">This can be overwritten per access interface.</div>
 <div class="line">Default: true</div>
 </div>
 </td>
@@ -2463,7 +2520,24 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>client-auth-id</strong></p></td>
+<tr class="row-odd"><td><p><strong>proxy-lcp</strong></p></td>
+<td><div class="line-block">
+<div class="line">Handling of proxy LCP received from the LAC in ICCN (AVP 27</div>
+<div class="line">and 28), either <code class="docutils literal notranslate"><span class="pre">accept</span></code> or <code class="docutils literal notranslate"><span class="pre">renegotiate</span></code>.</div>
+<div class="line">With <code class="docutils literal notranslate"><span class="pre">accept</span></code>, LCP is opened with the authentication protocol</div>
+<div class="line">and magic number of the LAC configuration request (AVP 27). The</div>
+<div class="line">LNS then accepts the proxy authentication (<code class="docutils literal notranslate"><span class="pre">proxy-auth</span></code>) or</div>
+<div class="line">sends the CHAP challenge if CHAP was negotiated by the LAC.</div>
+<div class="line">Invalid or unsupported proxy LCP is renegotiated.</div>
+<div class="line">With <code class="docutils literal notranslate"><span class="pre">renegotiate</span></code>, the LNS sends its own LCP configuration</div>
+<div class="line">request immediately after ICCN and ignores proxy authentication.</div>
+<div class="line">An LCP configuration request of the client after accepted proxy</div>
+<div class="line">LCP starts a new LCP negotiation as well.</div>
+<div class="line">Default: accept</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>client-auth-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Add optional check based on client-auth-id to support multiple</div>
 <div class="line">LNS server configurations with the same IP address.</div>
@@ -2655,6 +2729,54 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
+<tr class="row-odd"><td><p><strong>proxy-lcp</strong></p></td>
+<td><div class="line-block">
+<div class="line">Send proxy LCP AVPs in ICCN (AVP 26, 27 and 28) as if the LAC</div>
+<div class="line">had already negotiated LCP with the client. The client request</div>
+<div class="line">(AVP 26 and 28) contains MRU and magic number of the session.</div>
+<div class="line">The LAC request (AVP 27) contains the same MRU, a magic number</div>
+<div class="line">derived from the session magic number and the authentication</div>
+<div class="line">protocol of the access interface (default PAP). The session</div>
+<div class="line">starts with LCP opened. Without <code class="docutils literal notranslate"><span class="pre">proxy-auth</span></code>, the session</div>
+<div class="line">sends the PAP request or waits for the CHAP challenge of the LNS</div>
+<div class="line">after ICCN. If the LNS sends an LCP configuration request, LCP</div>
+<div class="line">is renegotiated.</div>
+<div class="line">Default: false</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>proxy-auth</strong></p></td>
+<td><div class="line-block">
+<div class="line">Send proxy authentication AVPs in ICCN (AVP 29 to 33) using</div>
+<div class="line">username and password of the session. For PAP, the clear text</div>
+<div class="line">password is sent as response with the identifier of the</div>
+<div class="line">authenticate-request. For CHAP, the LAC challenge, identifier</div>
+<div class="line">and the MD5 response of the client are sent. The session waits</div>
+<div class="line">for PAP authenticate-ack or CHAP success from the LNS, which</div>
+<div class="line">counts as first authentication attempt. The request is</div>
+<div class="line">retransmitted after authentication timeout. Requires</div>
+<div class="line"><code class="docutils literal notranslate"><span class="pre">proxy-lcp</span></code>.</div>
+<div class="line">Default: false</div>
+</div>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>proxy-auth-hidden</strong></p></td>
+<td><div class="line-block">
+<div class="line">Send the proxy authentication AVPs (AVP 29 to 33) hidden</div>
+<div class="line">(RFC 2661 section 4.3) with a preceding Random Vector AVP,</div>
+<div class="line">using the tunnel secret. Requires <code class="docutils literal notranslate"><span class="pre">proxy-auth</span></code> and <code class="docutils literal notranslate"><span class="pre">secret</span></code>.</div>
+<div class="line">Default: false</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>access-line</strong></p></td>
+<td><div class="line-block">
+<div class="line">Send the access line attributes of the session as RFC5515 AVPs</div>
+<div class="line">in ICRQ if agent-circuit-id or agent-remote-id is set.</div>
+<div class="line">Default: true</div>
+</div>
+</td>
+</tr>
 </tbody>
 </table>
 </section>
@@ -2794,6 +2916,8 @@ forwarding and header enrichment.</p>
 <tr class="row-odd"><td><p><strong>stream-group-id</strong></p></td>
 <td><div class="line-block">
 <div class="line">Stream group identifier.</div>
+<div class="line">EVPN VPWS, E-LAN and L2VPN streams can be RAW streams or bound</div>
+<div class="line">to sessions emulating the CE (see EVPN and BGP L2VPN).</div>
 <div class="line">Default: 0 (raw) Range: 0 - 65535</div>
 </div>
 </td>
@@ -3003,12 +3127,16 @@ forwarding and header enrichment.</p>
 <tr class="row-even"><td><p><strong>destination-ipv4-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Overwrite the IPv4 destination address.</div>
+<div class="line">Upstream streams to the address of another session are</div>
+<div class="line">session to session streams (see Traffic Streams).</div>
 </div>
 </td>
 </tr>
 <tr class="row-odd"><td><p><strong>destination-ipv6-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Overwrite the IPv6 destination address.</div>
+<div class="line">Upstream streams to the address of another session are</div>
+<div class="line">session to session streams (see Traffic Streams).</div>
 </div>
 </td>
 </tr>
@@ -3101,19 +3229,27 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>ldp-ipv4-lookup-address</strong></p></td>
+<tr class="row-even"><td><p><strong>rx-vni</strong></p></td>
+<td><div class="line-block">
+<div class="line">Expected receive VXLAN network identifier (VNI) of traffic</div>
+<div class="line">received as VXLAN (e.g. EVPN VXLAN).</div>
+<div class="line">Range: 0 - 16777215</div>
+</div>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>ldp-ipv4-lookup-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Dynamically resolve outer label.</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>ldp-ipv6-lookup-address</strong></p></td>
+<tr class="row-even"><td><p><strong>ldp-ipv6-lookup-address</strong></p></td>
 <td><div class="line-block">
 <div class="line">Dynamically resolve outer label.</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>bgp-evpn-rd</strong></p></td>
+<tr class="row-odd"><td><p><strong>bgp-evpn-rd</strong></p></td>
 <td><div class="line-block">
 <div class="line">Dynamically resolve inner label from a BGP EVPN route</div>
 <div class="line">with this route distinguisher (e.g. 65001:100 or 10.0.0.1:5).</div>
@@ -3122,19 +3258,19 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>bgp-evpn-ethernet-tag</strong></p></td>
+<tr class="row-even"><td><p><strong>bgp-evpn-ethernet-tag</strong></p></td>
 <td><div class="line-block">
 <div class="line">Ethernet tag of the BGP EVPN route. Without bgp-evpn-mac and</div>
 <div class="line">bgp-evpn-prefix, the label of the Ethernet A-D per EVI route</div>
 <div class="line">(type 1) is used for EVPN VPWS (E-LINE) where stream packets</div>
 <div class="line">are sent as Ethernet over MPLS to the destination-mac.</div>
-<div class="line">EVPN VPWS requires this option to be set explicitly, RAW</div>
-<div class="line">streams and destination-mac (unless vpws-arp is enabled).</div>
+<div class="line">EVPN VPWS requires this option to be set explicitly and</div>
+<div class="line">destination-mac (unless vpws-arp is enabled).</div>
 <div class="line">Default: 0 Range: 0 - 4294967295 (max 4294967294 for VPWS)</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>bgp-evpn-esi</strong></p></td>
+<tr class="row-odd"><td><p><strong>bgp-evpn-esi</strong></p></td>
 <td><div class="line-block">
 <div class="line">ESI of the Ethernet A-D route (type 1). Not supported with</div>
 <div class="line">bgp-evpn-mac or bgp-evpn-prefix.</div>
@@ -3142,7 +3278,7 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>vpws-vlan</strong></p></td>
+<tr class="row-even"><td><p><strong>vpws-vlan</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer VLAN within the EVPN VPWS, E-LAN or L2VPN service.</div>
 <div class="line">All vpws-* options require EVPN VPWS, E-LAN or L2VPN.</div>
@@ -3150,7 +3286,7 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>vpws-inner-vlan</strong></p></td>
+<tr class="row-odd"><td><p><strong>vpws-inner-vlan</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer inner VLAN within the EVPN VPWS, E-LAN or L2VPN</div>
 <div class="line">service.</div>
@@ -3159,21 +3295,21 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>vpws-vlan-priority</strong></p></td>
+<tr class="row-even"><td><p><strong>vpws-vlan-priority</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer VLAN priority. Requires vpws-vlan.</div>
 <div class="line">Default: 0 Range: 0 - 7</div>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>vpws-inner-vlan-priority</strong></p></td>
+<tr class="row-odd"><td><p><strong>vpws-inner-vlan-priority</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer inner VLAN priority. Requires vpws-inner-vlan.</div>
 <div class="line">Default: 0 Range: 0 - 7</div>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>vpws-qinq</strong></p></td>
+<tr class="row-even"><td><p><strong>vpws-qinq</strong></p></td>
 <td><div class="line-block">
 <div class="line">Customer outer VLAN ethertype 0x88a8 instead of 0x8100.</div>
 <div class="line">Requires vpws-vlan.</div>
@@ -3181,7 +3317,7 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>vpws-arp</strong></p></td>
+<tr class="row-odd"><td><p><strong>vpws-arp</strong></p></td>
 <td><div class="line-block">
 <div class="line">Reply to ARP, IPv6 neighbor solicitation and ICMP/ICMPv6</div>
 <div class="line">echo requests for the network-ipv4-address or</div>
@@ -3194,7 +3330,7 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-odd"><td><p><strong>rx-control-word</strong></p></td>
+<tr class="row-even"><td><p><strong>rx-control-word</strong></p></td>
 <td><div class="line-block">
 <div class="line">Expect pseudowire control word for received Ethernet over</div>
 <div class="line">MPLS traffic (e.g. EVPN VPWS or E-LAN).</div>
@@ -3202,13 +3338,22 @@ forwarding and header enrichment.</p>
 </div>
 </td>
 </tr>
-<tr class="row-even"><td><p><strong>tx-control-word</strong></p></td>
+<tr class="row-odd"><td><p><strong>tx-control-word</strong></p></td>
 <td><div class="line-block">
 <div class="line">Send pseudowire control word for EVPN VPWS, E-LAN or L2VPN</div>
 <div class="line">traffic. EVPN VPWS and L2VPN streams add the control word also</div>
 <div class="line">if requested by the remote PE, which is not signaled for EVPN</div>
 <div class="line">E-LAN.</div>
 <div class="line">Default: false</div>
+</div>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>vxlan-source-address</strong></p></td>
+<td><div class="line-block">
+<div class="line">Outer IPv4 source address (local VTEP) of EVPN streams sent</div>
+<div class="line">as VXLAN, which should be the BGP next-hop of the routes</div>
+<div class="line">advertised by the BNG Blaster. Requires bgp-evpn-rd.</div>
+<div class="line">Default: local address of the BGP session of the route</div>
 </div>
 </td>
 </tr>
@@ -3219,7 +3364,7 @@ forwarding and header enrichment.</p>
 <div class="line">advertisement route (type 2) of this MAC address (known</div>
 <div class="line">unicast) or the ingress replication label of the IMET route</div>
 <div class="line">(type 3) with the same route distinguisher and Ethernet tag</div>
-<div class="line">(unknown unicast). Requires RAW streams. Not supported with</div>
+<div class="line">(unknown unicast). Not supported with</div>
 <div class="line">bgp-evpn-mac, bgp-evpn-prefix or bgp-evpn-esi.</div>
 <div class="line">Default: false</div>
 </div>
@@ -3231,7 +3376,7 @@ forwarding and header enrichment.</p>
 <div class="line">label block (RFC 6624) of the remote CE with this route</div>
 <div class="line">distinguisher. Stream packets are sent as Ethernet over MPLS</div>
 <div class="line">to the destination-mac (unless vpws-arp is enabled). Requires</div>
-<div class="line">a BGP session with learn-routes and family l2vpn, RAW streams,</div>
+<div class="line">a BGP session with learn-routes and family l2vpn,</div>
 <div class="line">bgp-l2vpn-ce-id and bgp-l2vpn-local-ce-id. Not supported with</div>
 <div class="line">bgp-evpn-rd or tx-label2.</div>
 </div>
@@ -3367,7 +3512,7 @@ forwarding and header enrichment.</p>
 </table>
 </section>
 <section id="access-line">
-<h2>Access-Line<a class="headerlink" href="#access-line" title="Link to this heading"></a></h2>
+<span id="id3"></span><h2>Access-Line<a class="headerlink" href="#access-line" title="Link to this heading"></a></h2>
 <p>This feature is designed to simulate various access line attributes defined by the Broadband Forum,
 which are subsequently employed in protocols such as PPPoE discovery, DHCPv4, and DHCPv6 packets.</p>
 <p>The values defined in <strong>access-line</strong> section apply globally but can be overwritten in the
@@ -3435,7 +3580,7 @@ Therefore, the DHCPv6 configuration section provides the option to either disabl
 as an alternative, enable LDRA (Lightweight DHCPv6 Relay Agent).</p>
 </section>
 <section id="access-line-profiles">
-<h2>Access-Line-Profiles<a class="headerlink" href="#access-line-profiles" title="Link to this heading"></a></h2>
+<span id="id4"></span><h2>Access-Line-Profiles<a class="headerlink" href="#access-line-profiles" title="Link to this heading"></a></h2>
 <p>Attributes within the <strong>access-line-profiles</strong> are treated analogous to those within the
 <strong>access-line</strong> section but they provide the capability to apply different profiles to
 each access interface.</p>
@@ -4514,7 +4659,7 @@ provided here.</p>
 <p>Every configured BGP peer both actively connects and passively listens on
 TCP port 179, matching real router behavior. If the peer also connects
 towards BNG Blaster at the same time, the resulting connection collision is
-resolved automatically per <span class="target" id="index-0"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc4271.html#section-6.8"><strong>RFC 4271 Section 6.8</strong></a> by comparing BGP
+resolved automatically per <span class="target" id="index-0"></span><a class="rfc reference external" href="https://datatracker.ietf.org/doc/html/rfc4271.html#section-6.8"><strong>RFC 4271#section-6.8</strong></a> by comparing BGP
 Identifiers, with the losing TCP connection closed via a NOTIFICATION
 (Cease, Connection Collision Resolution).</p>
 <table class="docutils align-default">
