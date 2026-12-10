@@ -50,6 +50,8 @@
 #include <fcntl.h>
 #include <linux/ethtool.h>
 #include <linux/sockios.h>
+#include <linux/mempolicy.h>
+#include <sys/syscall.h>
 
 #define AF_XDP_BURST 256
 
@@ -2125,8 +2127,44 @@ io_af_xdp_rx_io_add(bbl_interface_s *interface, io_af_xdp_queue_s *q, int id, ti
     return true;
 }
 
-bool
-io_af_xdp_interface_init(bbl_interface_s *interface)
+/*
+ * The UMEM pages (pinned by XDP_UMEM_REG) and the kernel XSK rings are
+ * allocated during the interface setup by the main thread, which is not
+ * pinned yet. Without a policy they land on whatever NUMA node the main
+ * thread happens to run on. On a remote node, the per-packet copy into
+ * the UMEM (generic mode) and the RX thread reads cross the socket
+ * interconnect, which measurably lowers the single-queue RX capacity.
+ */
+static bool
+io_af_xdp_numa_prefer(bbl_interface_s *interface)
+{
+    unsigned long nodemask[16] = {0};
+    const int bits = sizeof(unsigned long) * 8;
+    char path[256];
+    FILE *f;
+    int node = -1;
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/device/numa_node", interface->name);
+    f = fopen(path, "r");
+    if(!f) return false;
+    if(fscanf(f, "%d", &node) != 1) node = -1;
+    fclose(f);
+    if(node < 0 || node >= (int)(sizeof(nodemask) * 8)) return false;
+
+    nodemask[node / bits] = 1UL << (node % bits);
+    /* The kernel interprets maxnode as number of bits + 1. */
+    if(syscall(SYS_set_mempolicy, MPOL_PREFERRED, nodemask, sizeof(nodemask) * 8 + 1) != 0) {
+        LOG(INFO, "AF_XDP: failed to prefer NUMA node %d for interface %s (%s)\n",
+            node, interface->name, strerror(errno));
+        return false;
+    }
+    LOG(INFO, "AF_XDP: allocating UMEM and rings of interface %s on NUMA node %d\n",
+        interface->name, node);
+    return true;
+}
+
+static bool
+io_af_xdp_interface_setup(bbl_interface_s *interface)
 {
     bbl_link_config_s *config = interface->config;
 
@@ -2229,6 +2267,18 @@ io_af_xdp_interface_init(bbl_interface_s *interface)
         }
     }
     return true;
+}
+
+bool
+io_af_xdp_interface_init(bbl_interface_s *interface)
+{
+    bool numa = io_af_xdp_numa_prefer(interface);
+    bool ok = io_af_xdp_interface_setup(interface);
+
+    if(numa && syscall(SYS_set_mempolicy, MPOL_DEFAULT, NULL, 0) != 0) {
+        LOG(INFO, "AF_XDP: failed to reset NUMA memory policy (%s)\n", strerror(errno));
+    }
+    return ok;
 }
 
 void
