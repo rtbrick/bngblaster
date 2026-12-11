@@ -548,10 +548,10 @@ thread about 815k pps, with the remaining packets dropped by the NIC
 
 With ``irq-auto-affinity``, BNG Blaster pins the interrupts of the queues of
 each RX thread and each AF_XDP TX thread to such a CPU before the threads are
-started. If not set, this is enabled for the threads placed automatically
-(``rx-auto-cpuset`` and ``tx-auto-cpuset``). Set ``irq-auto-affinity`` to
-``false`` to disable it, or to ``true`` to enable it also for threads pinned
-with ``rx-cpuset`` or ``tx-cpuset``. The interrupts of each thread use an
+started. This is disabled by default and applies to the threads pinned to a
+CPU (``rx-cpuset``, ``tx-cpuset``, ``rx-auto-cpuset`` or ``tx-auto-cpuset``).
+Enable it for tests with high packet rates per queue, where the placement of
+the interrupts limits the throughput. The interrupts of each thread use an
 additional CPU, if one remains after the CPU placement of all threads:
 
 * The CPU shares the L3 cache with the thread, but is neither the CPU of the

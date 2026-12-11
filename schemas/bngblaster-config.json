@@ -80,7 +80,8 @@
                 },
                 "irq-auto-affinity": {
                     "type": "boolean",
-                    "description": "Pin the interrupts of the NIC queues of each RX thread and AF_XDP TX thread to a CPU sharing the L3 cache with the thread (default: enabled for threads placed by rx-auto-cpuset or tx-auto-cpuset)"
+                    "description": "Pin the interrupts of the NIC queues of each RX thread and AF_XDP TX thread to a CPU sharing the L3 cache with the thread",
+                    "default": false
                 },
                 "capture-include-streams": {
                     "type": "boolean",
