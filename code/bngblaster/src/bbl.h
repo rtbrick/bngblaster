@@ -50,6 +50,7 @@
 #include "bbl_li.h"
 #include "bbl_cfm.h"
 #include "bbl_tcp.h"
+#include "bbl_ancp.h"
 #include "bbl_tun.h"
 #include "bbl_arp_client.h"
 #include "bbl_icmp_client.h"
@@ -65,6 +66,7 @@
 #include "bfd/bfd.h"
 
 extern bbl_ctx_s *g_ctx;
+extern volatile bool g_teardown;
 extern WINDOW *log_win;
 extern WINDOW *stats_win;
 

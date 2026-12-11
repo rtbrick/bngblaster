@@ -963,6 +963,11 @@ main(int argc, char *argv[])
         goto CLEANUP;
     }
 
+    if(!bbl_ancp_init()) {
+        fprintf(stderr, "Error: Failed to init ANCP sessions\n");
+        goto CLEANUP;
+    }
+
     if(bbl_startup_aborted()) {
         exit_status = BBL_EXIT_STARTUP_ABORTED;
         goto CLEANUP;
@@ -1016,6 +1021,11 @@ main(int argc, char *argv[])
         }
     }
     LOG(INFO, "Total PPS of all streams: %.2f\n", g_ctx->total_pps);
+
+    if(!bbl_ancp_sessions_validate()) {
+        fprintf(stderr, "Error: Failed to validate ANCP sessions\n");
+        goto CLEANUP;
+    }
 
     if(!bbl_stream_index_init()) {
         fprintf(stderr, "Error: Failed to init stream index\n");
@@ -1078,13 +1088,18 @@ main(int argc, char *argv[])
                 if(g_ctx->sessions) {
                     /* With sessions, wait for all sessions
                      * to be terminated. */
-                    if(g_ctx->sessions_terminated >= g_ctx->sessions) {
+                    if(g_ctx->sessions_terminated >= g_ctx->sessions &&
+                       bbl_ancp_teardown_complete() &&
+                       !bbl_tcp_deferred_free_pending()) {
                         break;
                     }
                 } else {
                     /* Without sessions, we can stop immediately
-                     * as soon as teardown was requested. */
-                    break;
+                     * after protocol shutdown and deferred TCP closes. */
+                    if(bbl_ancp_teardown_complete() &&
+                       !bbl_tcp_deferred_free_pending()) {
+                        break;
+                    }
                 }
             }
         }

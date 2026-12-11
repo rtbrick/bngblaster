@@ -10,6 +10,13 @@ target_link_libraries(test-protocols ${LINK_LIBS})
 target_compile_options(test-protocols PRIVATE -Werror -Wall -Wextra)
 add_test(NAME "TestProtocols" COMMAND test-protocols)
 
+add_executable(test-ancp ancp.c ../src/bbl_ancp.c ../src/bbl_session_queue.c ../../common/src/logging.c)
+target_include_directories(test-ancp PRIVATE $<TARGET_PROPERTY:bngblaster,INCLUDE_DIRECTORIES>)
+target_compile_definitions(test-ancp PRIVATE $<TARGET_PROPERTY:bngblaster,COMPILE_DEFINITIONS>)
+target_link_libraries(test-ancp cmocka jansson pthread ${CURSES_LIBRARIES})
+target_compile_options(test-ancp PRIVATE -Werror -Wall -Wextra)
+add_test(NAME "TestAncp" COMMAND test-ancp)
+
 add_executable(test-bfd bfd.c ../src/bfd/bfd_packet.c ../src/bbl_protocols.c)
 target_link_libraries(test-bfd ${LINK_LIBS} crypto)
 target_compile_options(test-bfd PRIVATE -Werror -Wall -Wextra -Wno-deprecated-declarations)

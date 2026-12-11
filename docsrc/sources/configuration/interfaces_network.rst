@@ -39,6 +39,10 @@
 | **gateway-mac**                   | | Optional set default gateway MAC address manually. Per default     |
 |                                   | | this MAC address is resolved via ARP/ND.                           |
 +-----------------------------------+----------------------------------------------------------------------+
+| **mac**                           | | Optional MAC address of this network interface, e.g. to use        |
+|                                   | | different MAC addresses on VLANs of the same link.                 |
+|                                   | | Default: MAC address of the link                                   |
++-----------------------------------+----------------------------------------------------------------------+
 | **gateway-resolve-wait**          | | Sessions and protocols will not start until gateways are resolved. |
 |                                   | | Default: true                                                      |
 +-----------------------------------+----------------------------------------------------------------------+

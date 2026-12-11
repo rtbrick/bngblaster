@@ -118,6 +118,9 @@ bbl_tcp_ctx_free(bbl_tcp_ctx_s *tcpc);
 void
 bbl_tcp_ctx_free_deferred(bbl_tcp_ctx_s *tcpc);
 
+bool
+bbl_tcp_deferred_free_pending(void);
+
 bbl_tcp_ctx_s *
 bbl_tcp_ipv4_listen(bbl_network_interface_s *interface, ipv4addr_t *address,
                      uint16_t port, uint8_t ttl, uint8_t tos);

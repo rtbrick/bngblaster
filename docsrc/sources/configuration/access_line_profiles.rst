@@ -1,6 +1,8 @@
-Attributes within the **access-line-profiles** are treated analogous to those within the 
-**access-line** section but they provide the capability to apply different profiles to 
-each access interface.
+Attributes within the **access-line-profiles** are treated analogous to those within the
+**access-line** section but they provide the capability to apply different profiles to
+each access interface. Both **access-line-profile-id** (PPPoE/IA) and
+**ancp-access-line-profile-id** (ANCP Port-Up/Down) on an access entry select
+profiles from this list, independently.
 
 .. code-block:: json
 
@@ -114,6 +116,6 @@ each access interface.
 |                                   | | Default: "DRAFT-LIHAWI-04"                                         |
 +-----------------------------------+----------------------------------------------------------------------+
 
-The values specified for **rate-up**, **rate-down** and **dsl-type** defined in the
+For PPPoE/IA, the values **rate-up**, **rate-down** and **dsl-type** defined in the
 **access-line** or **interface** section take precedence over the definitions
-provided here.
+provided here. ANCP uses the attributes from its selected profile directly.
