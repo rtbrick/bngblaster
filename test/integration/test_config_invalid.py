@@ -17,6 +17,26 @@ import pytest
 from helpers import BNGBLASTER_BIN, BngBlaster
 
 
+@pytest.mark.parametrize("section,profile,message", [
+    ("access-line-profiles", {"access-line-profile-id": 1, "ancp-access-line-profile-id": 2},
+     "ancp-access-line-profile-id"),
+    ("ancp-line-profiles", {"ancp-access-line-profile-id": 1, "access-line-profile-id": 2},
+     "ancp-line-profiles"),
+    ("access-line-profiles", {"ancp-line-profile-id": 1}, "ancp-line-profile-id"),
+    ("access-line-profiles", {"ancp-access-line-profile-id": 1},
+     "ancp-access-line-profile-id"),
+])
+def test_ancp_profile_scope_rejected(tmp_path, section, profile, message):
+    """Invalid profiles must fail in the C parser, before interface startup."""
+    path = tmp_path / "invalid-profile.json"
+    path.write_text(json.dumps({section: [profile]}))
+    result = subprocess.run([BNGBLASTER_BIN, "-C", str(path)], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+    assert result.returncode != 0
+    assert "JSON config error:" in result.stdout
+    assert message in result.stdout
+
+
 def config(ifname, interfaces=None, link=None, isis=None):
     config = {
         "interfaces": dict({

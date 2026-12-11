@@ -16,6 +16,17 @@ typedef struct vlan_session_key_ {
     uint16_t inner_vlan_id;
 } __attribute__ ((__packed__)) vlan_session_key_t;
 
+typedef struct bbl_ancp_session_
+{
+    bbl_ancp_config_s *config;
+    bbl_access_line_profile_s *line_profile;
+    struct bbl_session_ *next;
+    TAILQ_ENTRY(bbl_session_) pending_qnode;
+    ancp_port_admin_t port_admin;
+    bool port_up;
+    bool pending;
+} bbl_ancp_session_s;
+
 /*
  * Client Session to a BNG device
  */
@@ -124,6 +135,7 @@ typedef struct bbl_session_
     uint32_t dsl_type;
 
     void *access_line_profile;
+    bbl_ancp_session_s *ancp;
 
     /* ARP */
     bbl_arp_client_s *arp_client;
@@ -417,6 +429,9 @@ bbl_session_free(bbl_session_s *session);
 
 void
 bbl_session_update_state(bbl_session_s *session, session_state_t state);
+
+void
+bbl_session_idle_queue_add(bbl_session_s *session);
 
 void
 bbl_session_idle_queue_remove(bbl_session_s *session);

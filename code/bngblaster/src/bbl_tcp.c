@@ -1637,6 +1637,12 @@ bbl_tcp_timer(timer_s *timer)
     }
 }
 
+bool
+bbl_tcp_deferred_free_pending(void)
+{
+    return g_tcp_free_list != NULL;
+}
+
 /**
  * bbl_tcp_init
  * 

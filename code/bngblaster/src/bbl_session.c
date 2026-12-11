@@ -408,6 +408,8 @@ bbl_session_get(uint32_t session_id)
 void
 bbl_session_free(bbl_session_s *session) 
 {
+    free(session->ancp);
+    session->ancp = NULL;
     if(session->username) {
         free(session->username);
         session->username = NULL;
@@ -651,16 +653,6 @@ bbl_session_reset(bbl_session_s *session) {
     session->stats.icmpv6_tx = 0;
 }
 
-void
-bbl_session_idle_queue_remove(bbl_session_s *session)
-{
-    if(CIRCLEQ_PREV(session, session_idle_qnode)) {
-        CIRCLEQ_REMOVE(&g_ctx->sessions_idle_qhead, session, session_idle_qnode);
-        CIRCLEQ_NEXT(session, session_idle_qnode) = NULL;
-        CIRCLEQ_PREV(session, session_idle_qnode) = NULL;
-    }
-}
-
 static bool
 bbl_session_start(bbl_session_s *session)
 {
@@ -675,9 +667,7 @@ bbl_session_start(bbl_session_s *session)
         g_ctx->sessions_terminated--;
     }
     /* Put on idle list */
-    if(!CIRCLEQ_PREV(session, session_idle_qnode)) {
-        CIRCLEQ_INSERT_TAIL(&g_ctx->sessions_idle_qhead, session, session_idle_qnode);
-    }
+    bbl_session_idle_queue_add(session);
     return true;
 }
 
@@ -753,6 +743,7 @@ bbl_session_update_state(bbl_session_s *session, session_state_t new_state)
         session->session_state = new_state;
         session->version++;
         assert(session->session_state > BBL_IDLE && session->session_state < BBL_MAX);
+        bbl_ancp_session_state_change(session, old_state, new_state);
 
         if(old_state == BBL_ESTABLISHED) {
             /* Decrement sessions established if old state is established. */
@@ -1200,6 +1191,15 @@ bbl_sessions_init()
         session->vlan_key.inner_vlan_id = access_config->access_inner_vlan;
         session->access_third_vlan = access_config->access_third_vlan;
         session->access_config = access_config;
+        if(access_config->ancp_config) {
+            session->ancp = calloc(1, sizeof(bbl_ancp_session_s));
+            if(!session->ancp) {
+                LOG(ERROR, "Failed to allocate ANCP state for session %u\n", i);
+                return false;
+            }
+            session->ancp->config = access_config->ancp_config;
+            session->ancp->line_profile = access_config->ancp_line_profile;
+        }
 
         /* Set client OUI to locally administered */
         session->client_mac[0] = 0x02;
@@ -1252,6 +1252,13 @@ bbl_sessions_init()
             LOG(ERROR, "Failed to create session %u: username, password, agent-circuit-id, agent-remote-id, "
                 "access-aggregation-circuit-id or dhcp-vendor-class-id longer than %u characters\n",
                 i, SUB_STR_LEN - 1);
+            return false;
+        }
+        if(session->ancp &&
+           (!session->agent_circuit_id || strlen(session->agent_circuit_id) > 63 ||
+            (session->agent_remote_id && strlen(session->agent_remote_id) > 63) ||
+            (session->access_aggregation_circuit_id && strlen(session->access_aggregation_circuit_id) > 63))) {
+            LOG(ERROR, "Failed to create session %u: ANCP circuit identifiers must not exceed 63 characters\n", i);
             return false;
         }
         bbl_a10nsp_ari_add(session);
@@ -1386,9 +1393,10 @@ bbl_sessions_init()
             return false;
         }
         
+        bbl_ancp_session_bind(session);
         if(access_config->sessions_autostart) {
             session->session_state = BBL_IDLE;
-            CIRCLEQ_INSERT_TAIL(&g_ctx->sessions_idle_qhead, session, session_idle_qnode);
+            bbl_session_idle_queue_add(session);
         } else {
             session->session_state = BBL_TERMINATED;
             g_ctx->sessions_terminated++;
