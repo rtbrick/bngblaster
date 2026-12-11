@@ -51,9 +51,9 @@ for interface links referenced by interface functions.
 |                                   | | and AF_XDP TX thread                                               |
 |                                   | | to a free CPU sharing the L3 cache with the thread, but            |
 |                                   | | not its core, and keep them there (irqbalance).                    |
-|                                   | | Default: **interfaces->irq-auto-affinity** (false)                 |
-|                                   | | Requires threads with a CPU (rx/tx-cpuset or rx/tx-auto-cpuset)    |
-|                                   | | and root, see :ref:`Interrupts <interrupts>`.                      |
+|                                   | | Default: **interfaces->irq-auto-affinity** (enabled for threads    |
+|                                   | | placed by rx-auto-cpuset or tx-auto-cpuset)                        |
+|                                   | | Requires root, see :ref:`Interrupts <interrupts>`.                 |
 +-----------------------------------+----------------------------------------------------------------------+
 | **io-mode**                       | | Overwrite the IO mode.                                             |
 +-----------------------------------+----------------------------------------------------------------------+

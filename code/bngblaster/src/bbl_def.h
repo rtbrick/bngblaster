@@ -159,6 +159,13 @@ typedef enum {
     VLAN_MODE_N1        /* VLAN mode N:1 */
 } __attribute__ ((__packed__)) vlan_mode_t;
 
+/* irq-auto-affinity, by default enabled for threads with automatic CPU placement */
+typedef enum {
+    IRQ_AFFINITY_DEFAULT = 0,
+    IRQ_AFFINITY_DISABLED,
+    IRQ_AFFINITY_ENABLED,
+} __attribute__ ((__packed__)) irq_affinity_t;
+
 typedef enum {
     INTERFACE_DISABLED = 0,
     INTERFACE_UP,

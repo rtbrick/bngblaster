@@ -976,7 +976,7 @@ json_parse_link(json_t *link, bbl_link_config_s *link_config)
     }
     JSON_OBJ_GET_BOOL(link, value, "links", "irq-auto-affinity");
     if(value) {
-        link_config->irq_auto_affinity = json_boolean_value(value);
+        link_config->irq_auto_affinity = json_boolean_value(value) ? IRQ_AFFINITY_ENABLED : IRQ_AFFINITY_DISABLED;
     } else {
         link_config->irq_auto_affinity = g_ctx->config.irq_auto_affinity;
     }
@@ -5987,7 +5987,7 @@ json_parse_config(json_t *root)
         }
         JSON_OBJ_GET_BOOL(section, value, "interfaces", "irq-auto-affinity");
         if(value) {
-            g_ctx->config.irq_auto_affinity = json_boolean_value(value);
+            g_ctx->config.irq_auto_affinity = json_boolean_value(value) ? IRQ_AFFINITY_ENABLED : IRQ_AFFINITY_DISABLED;
         }
         JSON_OBJ_GET_BOOL(section, value, "interfaces", "capture-include-streams");
         if(value) {

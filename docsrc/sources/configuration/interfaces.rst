@@ -55,9 +55,10 @@
 |                                   | | and AF_XDP TX thread                                               |
 |                                   | | to a free CPU sharing the L3 cache with the thread, but            |
 |                                   | | not its core, and keep them there (irqbalance).                    |
-|                                   | | Default: false                                                     |
-|                                   | | Requires threads with a CPU (rx/tx-cpuset or rx/tx-auto-cpuset)    |
-|                                   | | and root, see :ref:`Interrupts <interrupts>`.                      |
+|                                   | | Default: enabled for threads placed by rx-auto-cpuset or           |
+|                                   | | tx-auto-cpuset, false disables it, true enables it also for        |
+|                                   | | threads pinned with rx-cpuset or tx-cpuset.                        |
+|                                   | | Requires root, see :ref:`Interrupts <interrupts>`.                 |
 +-----------------------------------+----------------------------------------------------------------------+
 | **capture-include-streams**       | | Include traffic streams in the capture.                            |
 |                                   | | With TX/RX threads, stream packets are copied to per thread        |

@@ -548,7 +548,11 @@ thread about 815k pps, with the remaining packets dropped by the NIC
 
 With ``irq-auto-affinity``, BNG Blaster pins the interrupts of the queues of
 each RX thread and each AF_XDP TX thread to such a CPU before the threads are
-started:
+started. If not set, this is enabled for the threads placed automatically
+(``rx-auto-cpuset`` and ``tx-auto-cpuset``). Set ``irq-auto-affinity`` to
+``false`` to disable it, or to ``true`` to enable it also for threads pinned
+with ``rx-cpuset`` or ``tx-cpuset``. Each pinned thread uses an additional CPU
+for its interrupts, so disable it if the local CPUs are not sufficient:
 
 * The CPU shares the L3 cache with the thread, but is neither the CPU of the
   thread nor its SMT sibling, on a core without other threads. If no such CPU
@@ -1266,8 +1270,8 @@ took about a third of a CPU core in our tests. If this is the CPU of the RX
 thread of the same queue, both share one core, which increased the loss from
 below 0.5% to up to 21% in our tests. Pin the interrupt of the active queue to
 a CPU without a busy BNG Blaster thread sharing the L3 cache with the RX
-thread and stop ``irqbalance``, or enable ``irq-auto-affinity`` (see
-:ref:`Interrupts <interrupts>`).
+thread and stop ``irqbalance``, or use ``rx-auto-cpuset`` with
+``irq-auto-affinity`` (see :ref:`Interrupts <interrupts>`).
 
 **Virtual machines and PCIe:** see :ref:`Server Settings <server-settings>`.
 

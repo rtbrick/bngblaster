@@ -328,7 +328,8 @@ irq_select_cpu(bbl_interface_s *interface, int thread_cpu)
 
 /**
  * Select the CPU for the interrupts of the NIC queues of a thread with a
- * CPU affinity, if irq-auto-affinity is enabled. These are the queues read
+ * CPU affinity, if irq-auto-affinity is enabled or not set and the thread
+ * is placed automatically (rx-auto-cpuset or tx-auto-cpuset). These are the queues read
  * by an RX thread and the queue of an AF_XDP TX thread, whose interrupt
  * processes the TX completions. With packet_mmap and raw, the kernel
  * selects the TX queue per packet and all queues are already assigned to
@@ -351,7 +352,11 @@ io_irq_auto_affinity(io_thread_s *thread)
     bool found = false;
     int cpu = -1;
 
-    if(!interface->config || !interface->config->irq_auto_affinity) {
+    if(!interface->config || interface->config->irq_auto_affinity == IRQ_AFFINITY_DISABLED) {
+        return;
+    }
+    if(interface->config->irq_auto_affinity == IRQ_AFFINITY_DEFAULT && !thread->cpu_auto) {
+        /* Only threads placed by rx-auto-cpuset or tx-auto-cpuset by default. */
         return;
     }
     if(interface->config->io_mode == IO_MODE_DPDK ||
