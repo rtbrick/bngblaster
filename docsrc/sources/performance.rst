@@ -535,6 +535,46 @@ interrupts of the busy queues to CPUs without busy BNG Blaster threads.
     grep <interface> /proc/interrupts
     echo <cpu> > /proc/irq/<irq>/smp_affinity_list
 
+The best CPU for the interrupt of a queue is not just any CPU without a busy
+BNG Blaster thread. The kernel copies the received packets (AF_XDP in copy mode,
+``packet_mmap``) on this CPU and the RX thread reads them on its CPU, so both
+exchange the packets and ring indices via their caches. On an AMD EPYC
+(L3 cache shared by 4 cores), a single AF_XDP queue with PPPoE traffic
+received about 950k pps without loss if the interrupt was on another core
+sharing the L3 cache with the RX thread. On a CPU of another L3 cache, the
+same queue received only about 900k pps and on the SMT sibling of the RX
+thread about 815k pps, with the remaining packets dropped by the NIC
+(``rx_discards``).
+
+With ``irq-auto-affinity``, BNG Blaster pins the interrupts of the queues of
+each RX thread to such a CPU before the threads are started:
+
+* The CPU shares the L3 cache with the RX thread, but is neither the CPU of the
+  thread nor its SMT sibling. CPUs of cores without other threads are preferred.
+  If no such CPU is free, another free CPU local to the interface is used.
+* The CPU is reserved like the CPU of a thread, so it is skipped by the
+  automatic CPU placement of the following threads and other instances. The
+  CPU of the interrupts of an RX thread is selected right after the CPU of this
+  thread.
+* With AF_XDP, these are the interrupts of the queue of the RX thread. With
+  ``packet_mmap`` and ``raw``, the received packets of all queues are
+  distributed over the RX threads (fanout), so the queues are distributed over
+  the RX threads (queue modulo RX threads).
+* A running ``irqbalance`` is told to ignore the pinned interrupts (ban). The ban
+  list of ``irqbalance`` is merged with the interrupts already banned. The
+  interrupts are checked every second and pinned again if moved.
+* The original affinity and the ban list are restored on exit, but not if
+  BNG Blaster is killed.
+
+DPDK polls the queues without interrupts, so ``irq-auto-affinity`` does not
+apply. Changing the interrupt affinity and the settings of ``irqbalance`` requires
+root. The placement is logged and with ``-l io`` also the relation between the
+CPU of each interrupt and its thread (``same L3 cache``, ``SMT sibling``, ...).
+
+.. code-block:: none
+
+    Interrupt 760 (iavf-eth1-TxRx-0) of interface eth1 pinned to CPU 8 (before 13) for the RX thread on CPU 11
+
 PCIe
 ~~~~
 
@@ -1217,7 +1257,8 @@ important. The kernel processing of the received packets of the queue (NAPI)
 took about a third of a CPU core in our tests. If this is the CPU of the RX
 thread of the same queue, both share one core, which increased the loss from
 below 0.5% to up to 21% in our tests. Pin the interrupt of the active queue to
-a CPU without a busy BNG Blaster thread and stop ``irqbalance`` (see
+a CPU without a busy BNG Blaster thread sharing the L3 cache with the RX
+thread and stop ``irqbalance``, or enable ``irq-auto-affinity`` (see
 :ref:`Interrupts <interrupts>`).
 
 **Virtual machines and PCIe:** see :ref:`Server Settings <server-settings>`.

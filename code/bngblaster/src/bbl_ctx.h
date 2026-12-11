@@ -182,6 +182,7 @@ typedef struct bbl_ctx_
         uint8_t rx_threads;
         bool tx_auto_cpuset;
         bool rx_auto_cpuset;
+        bool irq_auto_affinity;
 
         char *tun_name;
         char *json_report_filename;

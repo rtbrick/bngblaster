@@ -51,6 +51,13 @@
 |                                   | | CPUs used by other instances, see                                  |
 |                                   | | :ref:`CPU pinning <cpu-pinning>`.                                  |
 +-----------------------------------+----------------------------------------------------------------------+
+| **irq-auto-affinity**             | | Pin the interrupts of the NIC queues of each RX thread             |
+|                                   | | to a free CPU sharing the L3 cache with the thread, but            |
+|                                   | | not its core, and keep them there (irqbalance).                    |
+|                                   | | Default: false                                                     |
+|                                   | | Requires RX threads with a CPU (rx-cpuset or rx-auto-cpuset)       |
+|                                   | | and root, see :ref:`Interrupts <interrupts>`.                      |
++-----------------------------------+----------------------------------------------------------------------+
 | **capture-include-streams**       | | Include traffic streams in the capture.                            |
 |                                   | | With TX/RX threads, stream packets are copied to per thread        |
 |                                   | | queues (size of io-slots) and written by the main thread,          |

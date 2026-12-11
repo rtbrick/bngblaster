@@ -19,6 +19,12 @@ void
 io_thread_unlock_cpus();
 
 bool
+io_thread_cpu_free(uint16_t cpu);
+
+void
+io_thread_cpu_reserve(uint16_t cpu);
+
+bool
 io_thread_init(io_handle_s *io);
 
 bool
