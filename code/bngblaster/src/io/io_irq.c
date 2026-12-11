@@ -8,8 +8,9 @@
  * RX thread reading the queue. A CPU sharing the L3 cache with the RX
  * thread, but not its core (SMT sibling), performed best in our tests,
  * because the packets and ring indices are exchanged via this cache. With
- * irq-auto-affinity, the interrupts of the queues of each RX thread are
- * pinned to such a CPU, which is reserved like the CPU of a thread.
+ * irq-auto-affinity, the interrupts of the queues of each RX thread and
+ * of each AF_XDP TX thread (TX completions) are pinned to such a CPU,
+ * which is reserved like the CPU of a thread.
  *
  * Copyright (C) 2020-2026, RtBrick, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
@@ -36,6 +37,7 @@ typedef struct io_irq_ {
     io_irq_info_s info;
     int cpu;
     int thread_cpu;
+    bool tx; /* queue of a TX thread */
     bool pinned;
     bool banned; /* banned in irqbalance by this instance */
     uint32_t moved;
@@ -277,12 +279,12 @@ irq_core_free(int cpu)
 
 /**
  * Select a free CPU local to the interface for the interrupts of the
- * queues of an RX thread, which is neither the CPU of the thread nor
- * one of its SMT siblings, preferring CPUs sharing the L3 cache with
- * the thread and CPUs of unused cores.
+ * queues of a thread, which is neither the CPU of the thread nor one
+ * of its SMT siblings, preferring CPUs of unused cores and CPUs sharing
+ * the L3 cache with the thread.
  *
  * @param interface interface
- * @param thread_cpu CPU of the RX thread
+ * @param thread_cpu CPU of the thread
  * @return selected CPU or -1
  */
 static int
@@ -299,10 +301,12 @@ irq_select_cpu(bbl_interface_s *interface, int thread_cpu)
     irq_cpu_list(thread_cpu, "topology/thread_siblings_list", siblings);
     siblings[thread_cpu] = true;
 
-    /* Pass 0 and 1 select CPUs sharing the L3 cache and pass 0
-     * and 2 select CPUs of cores without other threads. */
+    /* Pass 0 and 2 select CPUs sharing the L3 cache and pass 0 and 1
+     * select CPUs of cores without other threads. A free core of another
+     * L3 cache is preferred to the SMT sibling of a busy polling thread
+     * (950k pps same L3, 900k pps other L3, 815k pps SMT sibling). */
     for(pass = 0; pass < 4; pass++) {
-        if(pass < 2 && !have_l3) {
+        if(!(pass & 1) && !have_l3) {
             continue;
         }
         for(i = 0; i < interface->local_cpuset_count; i++) {
@@ -310,10 +314,10 @@ irq_select_cpu(bbl_interface_s *interface, int thread_cpu)
             if(cpu >= CPU_SETSIZE || siblings[cpu] || !io_thread_cpu_free(cpu)) {
                 continue;
             }
-            if(pass < 2 && !l3[cpu]) {
+            if(!(pass & 1) && !l3[cpu]) {
                 continue;
             }
-            if(!(pass & 1) && !irq_core_free(cpu)) {
+            if(pass < 2 && !irq_core_free(cpu)) {
                 continue;
             }
             return cpu;
@@ -323,12 +327,16 @@ irq_select_cpu(bbl_interface_s *interface, int thread_cpu)
 }
 
 /**
- * Select the CPU for the interrupts of the NIC queues read by an RX
- * thread with a CPU affinity, if irq-auto-affinity is enabled. The
- * selected CPU is reserved, so that it is skipped by the CPU placement
- * of the following threads. The interrupts are pinned by io_irq_apply().
+ * Select the CPU for the interrupts of the NIC queues of a thread with a
+ * CPU affinity, if irq-auto-affinity is enabled. These are the queues read
+ * by an RX thread and the queue of an AF_XDP TX thread, whose interrupt
+ * processes the TX completions. With packet_mmap and raw, the kernel
+ * selects the TX queue per packet and all queues are already assigned to
+ * the RX threads. The selected CPU is reserved, so that it is skipped by
+ * the CPU placement of the following threads. The interrupts are pinned
+ * by io_irq_apply().
  *
- * @param thread RX thread
+ * @param thread RX or TX thread
  */
 void
 io_irq_auto_affinity(io_thread_s *thread)
@@ -338,11 +346,12 @@ io_irq_auto_affinity(io_thread_s *thread)
     io_irq_info_s *irqs = NULL;
     io_irq_s *irq;
     uint16_t count, i;
+    bool tx = io->direction != IO_INGRESS;
+    const char *dir = tx ? "TX" : "RX";
     bool found = false;
     int cpu = -1;
 
-    if(io->direction != IO_INGRESS || !interface->config ||
-       !interface->config->irq_auto_affinity) {
+    if(!interface->config || !interface->config->irq_auto_affinity) {
         return;
     }
     if(interface->config->io_mode == IO_MODE_DPDK ||
@@ -350,10 +359,13 @@ io_irq_auto_affinity(io_thread_s *thread)
         /* DPDK polls the queues without interrupts. */
         return;
     }
+    if(tx && interface->config->io_mode != IO_MODE_AF_XDP) {
+        return;
+    }
     if(!thread->set_cpu_affinity || thread->selected_cpu < 0 || thread->selected_cpu >= CPU_SETSIZE) {
-        LOG(INFO, "Warning: Interrupts of RX thread %d of interface %s not pinned, "
-            "because the thread has no CPU (rx-cpuset or rx-auto-cpuset)\n",
-            io->id, interface->name);
+        LOG(INFO, "Warning: Interrupts of %s thread %d of interface %s not pinned, "
+            "because the thread has no CPU (%s-cpuset or %s-auto-cpuset)\n",
+            dir, io->id, interface->name, tx ? "tx" : "rx", tx ? "tx" : "rx");
         return;
     }
     count = io_irq_discover(interface, &irqs);
@@ -365,8 +377,8 @@ io_irq_auto_affinity(io_thread_s *thread)
         if(cpu < 0) {
             cpu = irq_select_cpu(interface, thread->selected_cpu);
             if(cpu < 0) {
-                LOG(INFO, "Warning: No free CPU for the interrupts of RX thread %d of interface %s\n",
-                    io->id, interface->name);
+                LOG(INFO, "Warning: No free CPU for the interrupts of %s thread %d of interface %s\n",
+                    dir, io->id, interface->name);
                 break;
             }
             io_thread_cpu_reserve(cpu);
@@ -379,12 +391,13 @@ io_irq_auto_affinity(io_thread_s *thread)
         irq->info = irqs[i];
         irq->cpu = cpu;
         irq->thread_cpu = thread->selected_cpu;
+        irq->tx = tx;
         irq->next = g_io_irqs;
         g_io_irqs = irq;
     }
     if(!found) {
-        LOG(INFO, "Warning: No interrupt found for the queues of RX thread %d of interface %s\n",
-            io->id, interface->name);
+        LOG(INFO, "Warning: No interrupt found for the queues of %s thread %d of interface %s\n",
+            dir, io->id, interface->name);
     }
     free(irqs);
 }
@@ -647,9 +660,9 @@ io_irq_apply()
         }
         irq->pinned = true;
         LOG(INFO, "Interrupt %u (%s) of interface %s pinned to CPU %d (before %s) "
-            "for the RX thread on CPU %d\n",
+            "for the %s thread on CPU %d\n",
             irq->info.irq, irq->info.name, irq->interface->name, irq->cpu,
-            irq->saved[0] ? irq->saved : "unknown", irq->thread_cpu);
+            irq->saved[0] ? irq->saved : "unknown", irq->tx ? "TX" : "RX", irq->thread_cpu);
     }
     timer_add_periodic(&g_ctx->timer_root, &g_io_irq_timer, "IRQ Affinity",
                        IO_IRQ_CHECK_SEC, 0, NULL, &irq_check_job);

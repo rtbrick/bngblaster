@@ -547,19 +547,26 @@ thread about 815k pps, with the remaining packets dropped by the NIC
 (``rx_discards``).
 
 With ``irq-auto-affinity``, BNG Blaster pins the interrupts of the queues of
-each RX thread to such a CPU before the threads are started:
+each RX thread and each AF_XDP TX thread to such a CPU before the threads are
+started:
 
-* The CPU shares the L3 cache with the RX thread, but is neither the CPU of the
-  thread nor its SMT sibling. CPUs of cores without other threads are preferred.
-  If no such CPU is free, another free CPU local to the interface is used.
+* The CPU shares the L3 cache with the thread, but is neither the CPU of the
+  thread nor its SMT sibling, on a core without other threads. If no such CPU
+  is free, a free core of another L3 cache local to the interface is preferred
+  to the SMT sibling of another busy polling thread, followed by any other free
+  CPU local to the interface.
 * The CPU is reserved like the CPU of a thread, so it is skipped by the
   automatic CPU placement of the following threads and other instances. The
-  CPU of the interrupts of an RX thread is selected right after the CPU of this
+  CPU of the interrupts of a thread is selected right after the CPU of this
   thread.
-* With AF_XDP, these are the interrupts of the queue of the RX thread. With
-  ``packet_mmap`` and ``raw``, the received packets of all queues are
-  distributed over the RX threads (fanout), so the queues are distributed over
-  the RX threads (queue modulo RX threads).
+* With AF_XDP, these are the interrupts of the queue of the RX thread and the
+  separate queue of each TX thread, whose interrupt processes the TX completions
+  (and the received packets if the interface has no RSS indirection table). This
+  also keeps ``irqbalance`` from moving these interrupts to the CPUs of polling
+  threads. With ``packet_mmap`` and ``raw``, the received packets of all queues
+  are distributed over the RX threads (fanout), so the queues are distributed
+  over the RX threads (queue modulo RX threads). The kernel selects the TX queue
+  per packet, so the interrupts are not pinned for the TX threads.
 * A running ``irqbalance`` is told to ignore the pinned interrupts (ban). The ban
   list of ``irqbalance`` is merged with the interrupts already banned. The
   interrupts are checked every second and pinned again if moved.
@@ -574,6 +581,7 @@ CPU of each interrupt and its thread (``same L3 cache``, ``SMT sibling``, ...).
 .. code-block:: none
 
     Interrupt 760 (iavf-eth1-TxRx-0) of interface eth1 pinned to CPU 8 (before 13) for the RX thread on CPU 11
+    Interrupt 762 (iavf-eth1-TxRx-2) of interface eth1 pinned to CPU 14 (before 93) for the TX thread on CPU 12
 
 PCIe
 ~~~~

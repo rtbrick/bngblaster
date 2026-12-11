@@ -894,7 +894,7 @@ io_thread_set_affinity_all()
         thread = thread->next;
     }
 
-    /* The interrupts of each RX thread are placed right after its CPU,
+    /* The interrupts of each thread are placed right after its CPU,
      * so that a CPU sharing the L3 cache is still free. */
     thread = g_ctx->io_threads;
     while(thread) {

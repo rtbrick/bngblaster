@@ -80,7 +80,7 @@
                 },
                 "irq-auto-affinity": {
                     "type": "boolean",
-                    "description": "Pin the interrupts of the NIC queues of each RX thread to a CPU sharing the L3 cache with the thread",
+                    "description": "Pin the interrupts of the NIC queues of each RX thread and AF_XDP TX thread to a CPU sharing the L3 cache with the thread",
                     "default": false
                 },
                 "capture-include-streams": {
@@ -2766,7 +2766,7 @@
                 },
                 "irq-auto-affinity": {
                     "type": "boolean",
-                    "description": "Pin the interrupts of the NIC queues of each RX thread of this interface to a CPU sharing the L3 cache with the thread",
+                    "description": "Pin the interrupts of the NIC queues of each RX thread and AF_XDP TX thread of this interface to a CPU sharing the L3 cache with the thread",
                     "default": false
                 },
                 "io-mode": {
