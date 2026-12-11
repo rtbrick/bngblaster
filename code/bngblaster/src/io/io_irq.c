@@ -27,9 +27,15 @@
 
 #define IO_IRQ_CHECK_SEC        1
 #define IO_IRQ_IRQBALANCE_DIR   "/run/irqbalance"
+/* Serializes the changes of the banned interrupts between instances. */
+#define IO_IRQ_IRQBALANCE_LOCK  "/run/lock/bngblaster_irqbalance.lock"
 /* irqbalance reads a command with a single recv() of up to 500 bytes. */
 #define IO_IRQ_IRQBALANCE_CMD   500
 #define IO_IRQ_IRQBALANCE_MAX   256
+/* Default sleep interval of irqbalance in seconds. */
+#define IO_IRQ_IRQBALANCE_SLEEP 10
+/* irqbalance does not process commands for up to twice its sleep interval. */
+#define IO_IRQ_IRQBALANCE_WAIT(_sleep) (2 * (_sleep) + 5)
 
 /* Interrupt pinned by this instance. */
 typedef struct io_irq_ {
@@ -47,6 +53,7 @@ typedef struct io_irq_ {
 
 static io_irq_s *g_io_irqs = NULL;
 static timer_s *g_io_irq_timer = NULL;
+static int g_io_irqbalance_sleep = IO_IRQ_IRQBALANCE_SLEEP;
 
 static bool
 irq_read_line(const char *path, char *buf, size_t len)
@@ -64,21 +71,15 @@ irq_read_line(const char *path, char *buf, size_t len)
     return true;
 }
 
-/* Read a CPU list (e.g. 0-3,64-67) of a CPU from sysfs. */
+/* Parse a CPU list (e.g. 0-3,64-67). */
 static bool
-irq_cpu_list(int cpu, const char *leaf, bool *cpus)
+irq_parse_cpus(const char *buf, bool *cpus)
 {
-    char path[256];
-    char buf[1024];
-    char *p = buf;
+    const char *p = buf;
     char *end;
     long first, last, c;
 
     memset(cpus, 0x0, CPU_SETSIZE * sizeof(bool));
-    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/%s", cpu, leaf);
-    if(!irq_read_line(path, buf, sizeof(buf))) {
-        return false;
-    }
     while(*p) {
         first = strtol(p, &end, 10);
         if(end == p) {
@@ -103,6 +104,21 @@ irq_cpu_list(int cpu, const char *leaf, bool *cpus)
     return true;
 }
 
+/* Read a CPU list of a CPU from sysfs. */
+static bool
+irq_cpu_list(int cpu, const char *leaf, bool *cpus)
+{
+    char path[256];
+    char buf[1024];
+
+    memset(cpus, 0x0, CPU_SETSIZE * sizeof(bool));
+    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/%s", cpu, leaf);
+    if(!irq_read_line(path, buf, sizeof(buf))) {
+        return false;
+    }
+    return irq_parse_cpus(buf, cpus);
+}
+
 /**
  * Check if a CPU shares a topology level with another CPU.
  *
@@ -124,26 +140,38 @@ io_irq_cpu_shares(int cpu, const char *leaf, int other)
 }
 
 /**
- * NIC queue from the interrupt name (e.g. iavf-eth1-TxRx-3).
+ * NIC queue from the interrupt name, e.g. iavf-eth1-TxRx-3,
+ * mlx5_comp3@pci:0000:01:00.0 or virtio0-input.3.
  *
  * @param name interrupt name
- * @return queue or -1 if the name ends without a number
+ * @return queue or -1 if the name has no queue number
  */
 int
 io_irq_queue(const char *name)
 {
-    const char *p = strrchr(name, '-');
-    const char *c;
+    size_t len = strcspn(name, "@");
+    size_t start = len;
 
-    if(!p || !p[1]) {
+    /* Sideband (ice ctrl, i40e fdir) and RDMA (irdma, bnxt_re) interrupts
+     * share the MSI-X vectors of the NIC. They are only discovered if the
+     * names do not contain the interface name, e.g. if the link is down. */
+    if(strstr(name, ":ctrl-") || strstr(name, ":fdir-") ||
+       strncmp(name, "irdma-", 6) == 0 || strncmp(name, "bnxt_re-", 8) == 0) {
         return -1;
     }
-    for(c = p + 1; *c; c++) {
-        if(!isdigit((unsigned char)*c)) {
-            return -1;
-        }
+    while(start && isdigit((unsigned char)name[start-1])) {
+        start--;
     }
-    return atoi(p + 1);
+    if(!start || start == len || len - start > 5) {
+        return -1;
+    }
+    if(name[start-1] == '-' ||
+       (start >= 5 && strncmp(name + start - 5, "_comp", 5) == 0) ||
+       (start >= 7 && strncmp(name + start - 7, "-input.", 7) == 0) ||
+       (start >= 8 && strncmp(name + start - 8, "-output.", 8) == 0)) {
+        return atoi(name + start);
+    }
+    return -1;
 }
 
 /* Action (name) of a requested interrupt, optionally matching a filter. */
@@ -196,6 +224,11 @@ io_irq_discover(bbl_interface_s *interface, io_irq_info_s **irqs)
     *irqs = NULL;
     snprintf(path, sizeof(path), "/sys/class/net/%s/device/msi_irqs", interface->name);
     dir = opendir(path);
+    if(!dir) {
+        /* The interrupts of a virtio device belong to its PCI device. */
+        snprintf(path, sizeof(path), "/sys/class/net/%s/device/../msi_irqs", interface->name);
+        dir = opendir(path);
+    }
     if(!dir) {
         return 0;
     }
@@ -327,15 +360,75 @@ irq_select_cpu(bbl_interface_s *interface, int thread_cpu)
 }
 
 /**
+ * Check if the affinity of the interrupts can be changed, which requires
+ * root (the setcap capabilities of BNG Blaster are not sufficient). The
+ * file is only opened, so the affinity is not changed.
+ *
+ * @param irq interrupt
+ * @return true if the affinity can be changed
+ */
+static bool
+irq_affinity_writable(unsigned int irq)
+{
+    static int writable = -1;
+    char path[64];
+    int fd;
+
+    if(writable < 0) {
+        snprintf(path, sizeof(path), "/proc/irq/%u/smp_affinity_list", irq);
+        fd = open(path, O_WRONLY|O_CLOEXEC);
+        if(fd < 0) {
+            LOG(INFO, "Warning: Interrupts not pinned (irq-auto-affinity), "
+                "failed to open %s (%s), which requires root\n", path, strerror(errno));
+            writable = 0;
+        } else {
+            close(fd);
+            writable = 1;
+        }
+    }
+    return writable == 1;
+}
+
+/**
+ * Select an interrupt CPU of this instance for the interrupts of a
+ * thread if no other CPU is free, preferring a CPU sharing the L3 cache
+ * with the thread. Sharing the CPU with the interrupts of other threads
+ * is better than leaving the interrupts on the CPUs of polling threads.
+ *
+ * @param interface interface
+ * @param thread_cpu CPU of the thread
+ * @return selected CPU or -1
+ */
+static int
+irq_share_cpu(bbl_interface_s *interface, int thread_cpu)
+{
+    io_irq_s *irq;
+    int cpu = -1;
+
+    for(irq = g_io_irqs; irq; irq = irq->next) {
+        if(irq->interface != interface) {
+            continue;
+        }
+        if(io_irq_cpu_shares(thread_cpu, "cache/index3/shared_cpu_list", irq->cpu)) {
+            return irq->cpu;
+        }
+        if(cpu < 0) {
+            cpu = irq->cpu;
+        }
+    }
+    return cpu;
+}
+
+/**
  * Select the CPU for the interrupts of the NIC queues of a thread with a
  * CPU affinity, if irq-auto-affinity is enabled or not set and the thread
- * is placed automatically (rx-auto-cpuset or tx-auto-cpuset). These are the queues read
- * by an RX thread and the queue of an AF_XDP TX thread, whose interrupt
- * processes the TX completions. With packet_mmap and raw, the kernel
- * selects the TX queue per packet and all queues are already assigned to
- * the RX threads. The selected CPU is reserved, so that it is skipped by
- * the CPU placement of the following threads. The interrupts are pinned
- * by io_irq_apply().
+ * is placed automatically (rx-auto-cpuset or tx-auto-cpuset). These are
+ * the queues read by an RX thread and the queue of an AF_XDP TX thread,
+ * whose interrupt processes the TX completions. With packet_mmap and raw,
+ * the kernel selects the TX queue per packet and all queues are already
+ * assigned to the RX threads. This is called after the CPUs of all threads
+ * are selected, so that the interrupts only use the remaining CPUs. The
+ * selected CPU is reserved. The interrupts are pinned by io_irq_apply().
  *
  * @param thread RX or TX thread
  */
@@ -379,14 +472,24 @@ io_irq_auto_affinity(io_thread_s *thread)
             continue;
         }
         found = true;
+        if(!irq_affinity_writable(irqs[i].irq)) {
+            break;
+        }
         if(cpu < 0) {
             cpu = irq_select_cpu(interface, thread->selected_cpu);
-            if(cpu < 0) {
-                LOG(INFO, "Warning: No free CPU for the interrupts of %s thread %d of interface %s\n",
-                    dir, io->id, interface->name);
-                break;
+            if(cpu >= 0) {
+                io_thread_cpu_reserve(cpu);
+            } else {
+                cpu = irq_share_cpu(interface, thread->selected_cpu);
+                if(cpu < 0) {
+                    LOG(INFO, "Warning: No free CPU for the interrupts of %s thread %d of interface %s\n",
+                        dir, io->id, interface->name);
+                    break;
+                }
+                LOG(INFO, "Warning: No free CPU for the interrupts of %s thread %d of interface %s, "
+                    "sharing CPU %d with the interrupts of another thread\n",
+                    dir, io->id, interface->name, cpu);
             }
-            io_thread_cpu_reserve(cpu);
         }
         irq = calloc(1, sizeof(io_irq_s));
         if(!irq) {
@@ -440,13 +543,30 @@ irqbalance_socket(char *path, size_t len)
 /**
  * Send a command to irqbalance and wait for the reply. irqbalance
  * accepts commands only from root, verified with the credentials the
- * kernel attaches to the message.
+ * kernel attaches to the message, and closes the connection after
+ * processing the command. After a change of the banned interrupts,
+ * irqbalance rescans the interrupts and sleeps for its sleep interval
+ * in its main loop, so that it doesn't process commands for up to
+ * twice its sleep interval. A command with a reply (setup) must wait
+ * for the reply, because irqbalance is terminated by SIGPIPE if the
+ * connection is closed before the reply is sent. Commands without a
+ * reply (settings) are processed by irqbalance even if the connection
+ * is closed before, so those are only delivered.
+ *
+ * @param path irqbalance socket
+ * @param cmd command
+ * @param reply reply buffer or NULL for commands without a reply
+ * @param len size of the reply buffer
+ * @return true if the reply is received or the command is delivered
  */
 static bool
 irqbalance_cmd(const char *path, const char *cmd, char *reply, size_t len)
 {
     struct sockaddr_un addr = {0};
     struct timeval timeout = {.tv_sec = 1};
+    int max_wait = IO_IRQ_IRQBALANCE_WAIT(g_io_irqbalance_sleep);
+    int waited = 0;
+    bool truncated = false;
     size_t pos = 0;
     ssize_t ret;
     int fd;
@@ -463,27 +583,50 @@ irqbalance_cmd(const char *path, const char *cmd, char *reply, size_t len)
         close(fd);
         return false;
     }
-    /* irqbalance closes the connection after processing the command. */
+    if(!reply) {
+        close(fd);
+        return true;
+    }
     while(true) {
-        if(reply && pos + 1 < len) {
+        if(pos + 1 < len) {
             ret = recv(fd, reply + pos, len - pos - 1, 0);
         } else {
             char discard[256];
             ret = recv(fd, discard, sizeof(discard), 0);
         }
-        if(ret <= 0) {
+        if(ret > 0) {
+            if(pos + 1 < len) {
+                pos += ret;
+            } else {
+                truncated = true;
+            }
+            continue;
+        }
+        if(ret == 0) {
             break;
         }
-        if(reply && pos + 1 < len) {
-            pos += ret;
+        if(errno == EINTR) {
+            continue;
+        }
+        if(errno != EAGAIN && errno != EWOULDBLOCK) {
+            break;
+        }
+        if(++waited >= max_wait) {
+            LOG(INFO, "Warning: No reply of irqbalance (%s) within %d seconds, "
+                "which may terminate irqbalance (SIGPIPE)\n", path, waited);
+            break;
+        }
+        if(waited == 1) {
+            LOG(INFO, "Waiting up to %d seconds for irqbalance (%s), which does not reply "
+                "while rescanning the interrupts after a change of the banned interrupts\n",
+                max_wait, path);
         }
     }
     close(fd);
-    if(reply) {
-        reply[pos] = 0;
-        return ret == 0 && pos > 0;
-    }
-    return ret == 0;
+    reply[pos] = 0;
+    /* A truncated list of banned interrupts must not be written back,
+     * which would remove the bans of other instances. */
+    return ret == 0 && pos > 0 && !truncated;
 }
 
 static bool
@@ -503,7 +646,14 @@ irq_banned_by_us(unsigned int number)
  * Ban (or unban) the pinned interrupts in irqbalance, which would move
  * them otherwise. The ban list of irqbalance is replaced by the command,
  * so it is merged with the interrupts already banned (e.g. by other
- * instances or the command line of irqbalance).
+ * instances or the command line of irqbalance). The read-modify-write
+ * is serialized between instances with a lock file, otherwise instances
+ * starting or stopping at the same time could remove each other's bans.
+ *
+ * irqbalance accepts commands of up to 500 bytes, which limits the
+ * number of banned interrupts (about 100). If not all pinned interrupts
+ * fit, as many as possible are banned and the others are pinned again
+ * by irq_check_job() if moved.
  *
  * @param ban true to ban, false to remove the bans of this instance
  */
@@ -516,30 +666,63 @@ irq_irqbalance(bool ban)
     char cmd[IO_IRQ_IRQBALANCE_CMD];
     unsigned int banned[IO_IRQ_IRQBALANCE_MAX];
     uint16_t banned_count = 0;
+    uint16_t added = 0;
+    uint16_t skipped = 0;
     uint16_t i;
     unsigned int number;
     char *token, *save = NULL;
     bool next = false;
+    bool sleep = false;
+    bool overflow = false;
+    bool delivered = false;
     bool found;
+    int lock;
     int pos;
+    int len;
 
     if(!irqbalance_socket(path, sizeof(path))) {
         return;
     }
+    lock = lock_file_wait(IO_IRQ_IRQBALANCE_LOCK,
+                          IO_IRQ_IRQBALANCE_WAIT(g_io_irqbalance_sleep) * 1000);
+    if(lock == -1) {
+        LOG(INFO, "Warning: Failed to acquire lock %s (%s), changing the banned "
+            "interrupts of irqbalance without coordination with other instances\n",
+            IO_IRQ_IRQBALANCE_LOCK, strerror(errno));
+    }
     if(!irqbalance_cmd(path, "setup", reply, sizeof(reply))) {
         LOG(INFO, "Warning: Failed to read the banned interrupts of irqbalance (%s), "
             "which may move the pinned interrupts (stop irqbalance or run as root)\n", path);
-        return;
+        goto UNLOCK;
     }
     /* Reply: SLEEP <n> [IRQ <n> LOAD <n> DIFF <n> CLASS <n> ...] BANNED <mask> */
     for(token = strtok_r(reply, " ", &save); token; token = strtok_r(NULL, " ", &save)) {
-        if(next && banned_count < IO_IRQ_IRQBALANCE_MAX) {
+        if(sleep && atoi(token) > 0) {
+            g_io_irqbalance_sleep = atoi(token);
+        }
+        if(next) {
             number = strtoul(token, NULL, 10);
             if(number && !(!ban && irq_banned_by_us(number))) {
-                banned[banned_count++] = number;
+                if(banned_count < IO_IRQ_IRQBALANCE_MAX) {
+                    banned[banned_count++] = number;
+                } else {
+                    overflow = true;
+                }
             }
         }
+        sleep = strcmp(token, "SLEEP") == 0;
         next = strcmp(token, "IRQ") == 0;
+    }
+    pos = snprintf(cmd, sizeof(cmd), "settings ban irqs");
+    for(i = 0; i < banned_count && pos < (int)sizeof(cmd); i++) {
+        pos += snprintf(cmd + pos, sizeof(cmd) - pos, " %u", banned[i]);
+    }
+    if(overflow || pos >= (int)sizeof(cmd)) {
+        /* The interrupts banned by others do not fit into a command,
+         * which must not be written to keep their bans. */
+        LOG(INFO, "Warning: Too many interrupts banned in irqbalance (%s) "
+            "to %s the pinned interrupts\n", path, ban ? "ban" : "unban");
+        goto UNLOCK;
     }
     if(ban) {
         for(irq = g_io_irqs; irq; irq = irq->next) {
@@ -550,34 +733,49 @@ irq_irqbalance(bool ban)
                     break;
                 }
             }
-            if(!found && irq->info.irq && banned_count < IO_IRQ_IRQBALANCE_MAX) {
-                banned[banned_count++] = irq->info.irq;
-                irq->banned = true;
+            if(found || !irq->info.irq) {
+                continue;
             }
+            len = snprintf(cmd + pos, sizeof(cmd) - pos, " %u", irq->info.irq);
+            if(pos + len >= (int)sizeof(cmd) || banned_count >= IO_IRQ_IRQBALANCE_MAX) {
+                cmd[pos] = 0;
+                skipped++;
+                continue;
+            }
+            pos += len;
+            banned[banned_count++] = irq->info.irq;
+            irq->banned = true;
+            added++;
         }
-    }
-    pos = snprintf(cmd, sizeof(cmd), "settings ban irqs");
-    for(i = 0; i < banned_count && pos < (int)sizeof(cmd); i++) {
-        pos += snprintf(cmd + pos, sizeof(cmd) - pos, " %u", banned[i]);
-    }
-    if(!banned_count) {
+        if(skipped) {
+            LOG(INFO, "Warning: Only %u of %u pinned interrupts banned in irqbalance (%s), "
+                "which accepts at most %u bytes per command, the others are pinned again if moved\n",
+                added, added + skipped, path, IO_IRQ_IRQBALANCE_CMD);
+        }
+        if(!added) {
+            goto UNLOCK;
+        }
+    } else if(!banned_count) {
         pos += snprintf(cmd + pos, sizeof(cmd) - pos, " NONE");
-    }
-    if(pos >= (int)sizeof(cmd)) {
-        LOG(INFO, "Warning: Too many interrupts to ban in irqbalance (%s)\n", path);
-        return;
     }
     if(!irqbalance_cmd(path, cmd, NULL, 0)) {
         LOG(INFO, "Warning: Failed to %s the pinned interrupts in irqbalance (%s)\n",
             ban ? "ban" : "unban", path);
-        return;
+    } else {
+        delivered = true;
+        LOG(INFO, "%s pinned interrupts in irqbalance (%s), banned interrupts:%s\n",
+            ban ? "Banned" : "Unbanned", path, cmd + strlen("settings ban irqs"));
     }
-    LOG(INFO, "%s pinned interrupts in irqbalance (%s), banned interrupts:%s\n",
-        ban ? "Banned" : "Unbanned", path, cmd + strlen("settings ban irqs"));
-    if(!ban) {
+UNLOCK:
+    /* The interrupts are banned by this instance if the ban is
+     * delivered, until the unban is delivered. */
+    if(ban != delivered) {
         for(irq = g_io_irqs; irq; irq = irq->next) {
             irq->banned = false;
         }
+    }
+    if(lock != -1) {
+        close(lock);
     }
 }
 
@@ -610,6 +808,69 @@ irq_read_affinity(unsigned int irq, char *buf, size_t len)
     return irq_read_line(path, buf, len);
 }
 
+/**
+ * CPU of an interrupt pinned by this instance. The effective affinity
+ * of an interrupt changes only with its next occurrence.
+ *
+ * @param irq interrupt
+ * @return pinned CPU or -1 if not pinned by this instance
+ */
+int
+io_irq_pinned_cpu(unsigned int irq)
+{
+    io_irq_s *entry;
+
+    for(entry = g_io_irqs; entry; entry = entry->next) {
+        if(entry->pinned && entry->info.irq == irq) {
+            return entry->cpu;
+        }
+    }
+    return -1;
+}
+
+/**
+ * CPUs handling the interrupts of all interfaces, using the CPU of the
+ * interrupts pinned by this instance and the effective affinity of the
+ * other interrupts.
+ *
+ * @param irq_cpus array of CPU_SETSIZE flags
+ */
+void
+io_irq_cpus(bool *irq_cpus)
+{
+    bbl_interface_s *interface;
+    io_irq_info_s *irqs;
+    bool cpus[CPU_SETSIZE];
+    char path[64];
+    char buf[1024];
+    uint16_t count, i;
+    int cpu, c;
+
+    memset(irq_cpus, 0x0, CPU_SETSIZE * sizeof(bool));
+    CIRCLEQ_FOREACH(interface, &g_ctx->interface_qhead, interface_qnode) {
+        if(!interface->config ||
+           interface->config->io_mode == IO_MODE_DPDK ||
+           interface->config->io_mode == IO_MODE_LOOPBACK) {
+            continue;
+        }
+        count = io_irq_discover(interface, &irqs);
+        for(i = 0; i < count; i++) {
+            cpu = io_irq_pinned_cpu(irqs[i].irq);
+            if(cpu >= 0 && cpu < CPU_SETSIZE) {
+                irq_cpus[cpu] = true;
+                continue;
+            }
+            snprintf(path, sizeof(path), "/proc/irq/%u/effective_affinity_list", irqs[i].irq);
+            if(irq_read_line(path, buf, sizeof(buf)) && irq_parse_cpus(buf, cpus)) {
+                for(c = 0; c < CPU_SETSIZE; c++) {
+                    irq_cpus[c] |= cpus[c];
+                }
+            }
+        }
+        free(irqs);
+    }
+}
+
 /* Pin the interrupts again, if moved by someone else (e.g. irqbalance). */
 static void
 irq_check_job(timer_s *timer __attribute__((unused)))
@@ -627,11 +888,15 @@ irq_check_job(timer_s *timer __attribute__((unused)))
             continue;
         }
         irq->moved++;
+        /* Interrupts not banned in irqbalance are moved every few
+         * seconds, which is logged only at increasing intervals. */
         if(irq_write_affinity(irq->info.irq, cpu)) {
-            LOG(INFO, "Warning: Interrupt %u (%s) of interface %s moved to CPU %s, "
-                "pinned again to CPU %d (moved %u times, see irqbalance)\n",
-                irq->info.irq, irq->info.name, irq->interface->name, cpus, irq->cpu, irq->moved);
-        } else {
+            if((irq->moved & (irq->moved - 1)) == 0) {
+                LOG(INFO, "Warning: Interrupt %u (%s) of interface %s moved to CPU %s, "
+                    "pinned again to CPU %d (moved %u times, see irqbalance)\n",
+                    irq->info.irq, irq->info.name, irq->interface->name, cpus, irq->cpu, irq->moved);
+            }
+        } else if((irq->moved & (irq->moved - 1)) == 0) {
             LOG(INFO, "Warning: Interrupt %u (%s) of interface %s moved to CPU %s, "
                 "failed to pin it again to CPU %d (%s)\n",
                 irq->info.irq, irq->info.name, irq->interface->name, cpus, irq->cpu, strerror(errno));

@@ -10,4 +10,7 @@
 void
 io_diag_start();
 
+void
+io_diag_stop();
+
 #endif

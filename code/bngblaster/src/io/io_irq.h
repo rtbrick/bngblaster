@@ -31,6 +31,12 @@ io_irq_auto_affinity(io_thread_s *thread);
 void
 io_irq_apply();
 
+int
+io_irq_pinned_cpu(unsigned int irq);
+
+void
+io_irq_cpus(bool *irq_cpus);
+
 void
 io_irq_restore();
 

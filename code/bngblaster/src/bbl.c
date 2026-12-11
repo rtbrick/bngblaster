@@ -1134,6 +1134,7 @@ CLEANUP:
     if(startup_lock >= 0) {
         close(startup_lock);
     }
+    io_diag_stop();
     io_irq_restore();
 #ifdef BNGBLASTER_AF_XDP
     if(!io_af_xdp_cleanup()) {

@@ -551,36 +551,51 @@ each RX thread and each AF_XDP TX thread to such a CPU before the threads are
 started. If not set, this is enabled for the threads placed automatically
 (``rx-auto-cpuset`` and ``tx-auto-cpuset``). Set ``irq-auto-affinity`` to
 ``false`` to disable it, or to ``true`` to enable it also for threads pinned
-with ``rx-cpuset`` or ``tx-cpuset``. Each pinned thread uses an additional CPU
-for its interrupts, so disable it if the local CPUs are not sufficient:
+with ``rx-cpuset`` or ``tx-cpuset``. The interrupts of each thread use an
+additional CPU, if one remains after the CPU placement of all threads:
 
 * The CPU shares the L3 cache with the thread, but is neither the CPU of the
   thread nor its SMT sibling, on a core without other threads. If no such CPU
   is free, a free core of another L3 cache local to the interface is preferred
   to the SMT sibling of another busy polling thread, followed by any other free
   CPU local to the interface.
-* The CPU is reserved like the CPU of a thread, so it is skipped by the
-  automatic CPU placement of the following threads and other instances. The
-  CPU of the interrupts of a thread is selected right after the CPU of this
-  thread.
+* The CPUs of the interrupts are selected after the CPUs of all threads and
+  the main thread, so the threads are not placed worse. If no CPU remains, the
+  interrupts share the CPU of the interrupts of another thread of the interface
+  or, if none, stay where they are. The CPU is reserved like the CPU of a thread,
+  so it is skipped by the automatic CPU placement of other instances.
 * With AF_XDP, these are the interrupts of the queue of the RX thread and the
   separate queue of each TX thread, whose interrupt processes the TX completions
   (and the received packets if the interface has no RSS indirection table). This
   also keeps ``irqbalance`` from moving these interrupts to the CPUs of polling
-  threads. With ``packet_mmap`` and ``raw``, the received packets of all queues
-  are distributed over the RX threads (fanout), so the queues are distributed
-  over the RX threads (queue modulo RX threads). The kernel selects the TX queue
-  per packet, so the interrupts are not pinned for the TX threads.
+  threads. With ``packet_mmap`` and ``raw``, the kernel distributes the
+  received packets over the RX threads by flow hash (fanout), not by queue, so a
+  queue is not read by a single RX thread and the cache sharing described above
+  does not apply. The interrupts are only distributed over CPUs next to the RX
+  threads (queue modulo RX threads) to keep them away from the CPUs of the
+  threads. The kernel selects the TX queue per packet, so the interrupts are not
+  pinned for the TX threads.
 * A running ``irqbalance`` is told to ignore the pinned interrupts (ban). The ban
-  list of ``irqbalance`` is merged with the interrupts already banned. The
-  interrupts are checked every second and pinned again if moved.
+  list of ``irqbalance`` is merged with the interrupts already banned, serialized
+  between instances with the lock file ``/run/lock/bngblaster_irqbalance.lock``.
+  The interrupts are checked every second and pinned again if moved. After a change
+  of the banned interrupts, ``irqbalance`` doesn't reply for up to twice its
+  sleep interval (default 10 seconds), so the next command (e.g. on exit or by
+  another instance) may wait for ``irqbalance``.
+* ``irqbalance`` accepts commands of up to 500 bytes, which limits the ban list
+  to about 100 interrupts for all instances together. Interrupts beyond this
+  limit are not banned, but pinned again if moved, which is logged only at
+  increasing intervals (moved 1, 2, 4, 8, ... times). Fewer NIC queues
+  (``ethtool -L <interface> combined <n>``) reduce the number of interrupts.
 * The original affinity and the ban list are restored on exit, but not if
   BNG Blaster is killed.
 
 DPDK polls the queues without interrupts, so ``irq-auto-affinity`` does not
 apply. Changing the interrupt affinity and the settings of ``irqbalance`` requires
-root. The placement is logged and with ``-l io`` also the relation between the
-CPU of each interrupt and its thread (``same L3 cache``, ``SMT sibling``, ...).
+root, the capabilities of ``setcap`` are not sufficient. Without root, a single
+warning is logged and no CPU is reserved for the interrupts. The placement is
+logged and with ``-l io`` also the relation between the CPU of each interrupt
+and its thread (``same L3 cache``, ``SMT sibling``, ...).
 
 .. code-block:: none
 

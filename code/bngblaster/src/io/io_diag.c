@@ -39,9 +39,9 @@
 typedef struct io_diag_irq_ {
     unsigned int irq;
     int queue; /* NIC queue from the interrupt name or -1 */
-    int cpu; /* effective CPU or -1 if not a single CPU */
+    int cpu; /* pinned or effective CPU or -1 if not a single CPU */
     char name[64];
-    char cpus[64]; /* effective affinity */
+    char cpus[64]; /* pinned CPU or effective affinity */
 } io_diag_irq_s;
 
 /* Selected ethtool counters (drops and errors) of a kernel interface. */
@@ -222,11 +222,19 @@ EXIT:
     free(status);
 }
 
+/* CPUs handling an interrupt. The effective affinity changes only with the
+ * next occurrence of the interrupt, so the CPU of interrupts pinned by this
+ * instance is used, which are pinned again if moved (see io_irq.c). */
 static void
 diag_irq_affinity(io_diag_irq_s *irq, char *cpus, size_t len)
 {
     char path[64];
+    int cpu = io_irq_pinned_cpu(irq->irq);
 
+    if(cpu >= 0) {
+        snprintf(cpus, len, "%d", cpu);
+        return;
+    }
     snprintf(path, sizeof(path), "/proc/irq/%u/effective_affinity_list", irq->irq);
     if(!diag_read_line(path, cpus, len)) {
         snprintf(cpus, len, "?");
@@ -789,4 +797,27 @@ io_diag_start()
     diag_softnet(NULL, false);
     timer_add_periodic(&g_ctx->timer_root, &g_io_diag_timer, "IO Diag",
                        IO_DIAG_INTERVAL_SEC, 0, NULL, &io_diag_job);
+}
+
+/**
+ * Stop the IO diagnostics.
+ */
+void
+io_diag_stop()
+{
+    io_diag_interface_s *diag;
+
+    timer_del(g_io_diag_timer);
+    while(g_io_diag) {
+        diag = g_io_diag;
+        g_io_diag = diag->next;
+        diag_ethtool_free(diag->nic);
+        diag_ethtool_free(diag->pf);
+        free(diag->irqs);
+        free(diag);
+    }
+    if(g_io_diag_fd >= 0) {
+        close(g_io_diag_fd);
+        g_io_diag_fd = -1;
+    }
 }

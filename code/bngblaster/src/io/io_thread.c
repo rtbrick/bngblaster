@@ -894,14 +894,29 @@ io_thread_set_affinity_all()
         thread = thread->next;
     }
 
-    /* The interrupts of each thread are placed right after its CPU,
-     * so that a CPU sharing the L3 cache is still free. */
     thread = g_ctx->io_threads;
     while(thread) {
         if(!thread->set_cpu_affinity && io_thread_auto_affinity(thread, thread->io, irq_cpus)) {
             auto_cpuset = true;
         }
+        thread = thread->next;
+    }
+    if(auto_cpuset) {
+        main_cpu = io_thread_main_select_cpu(irq_cpus);
+    }
+
+    /* The interrupts use only the CPUs remaining after
+     * the CPU placement of all threads. */
+    thread = g_ctx->io_threads;
+    while(thread) {
         io_irq_auto_affinity(thread);
+        thread = thread->next;
+    }
+    io_irq_apply();
+
+    io_irq_cpus(irq_cpus);
+    thread = g_ctx->io_threads;
+    while(thread) {
         if(thread->set_cpu_affinity &&
            thread->selected_cpu < CPU_SETSIZE && irq_cpus[thread->selected_cpu]) {
             LOG(INFO, "Warning: %s thread of interface %s runs on CPU %d which handles NIC interrupts, "
@@ -911,10 +926,6 @@ io_thread_set_affinity_all()
         }
         thread = thread->next;
     }
-    if(auto_cpuset) {
-        main_cpu = io_thread_main_select_cpu(irq_cpus);
-    }
-    io_irq_apply();
     return main_cpu;
 }
 
