@@ -174,6 +174,7 @@ bbl_interface_link_add(char *interface_name, bbl_link_config_s *link_config)
     interface->ifindex = g_ctx->interfaces++;
     interface->state = INTERFACE_UP;
     interface->lock_fd = -1;
+    interface->numa_node = -1;
 
     if(!bbl_interface_lock(interface)) {
         return NULL;

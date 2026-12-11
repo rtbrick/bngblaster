@@ -585,6 +585,12 @@ of the interface can be derived from the file ``/sys/class/net/<interface>/devic
     cat /sys/class/net/eth1/device/numa_node
     1
 
+The packet rings (``packet_mmap``, ``packet_mmap_raw``, ``af_xdp``) and the AF_XDP
+UMEM of an interface are allocated on the NUMA node of the interface, unless
+the BNG Blaster was started with a memory policy (e.g. ``numactl --membind``),
+which is then left unchanged. DPDK allocates its memory on the NUMA node of the
+interface by default.
+
 
 The command ``lscpu`` returns the number of NUMA nodes with the associated
 CPU's for each NUMA node.

@@ -47,11 +47,10 @@
 #include <linux/if_link.h>
 #include <sys/sysinfo.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <fcntl.h>
 #include <linux/ethtool.h>
 #include <linux/sockios.h>
-#include <linux/mempolicy.h>
-#include <sys/syscall.h>
 
 #define AF_XDP_BURST 256
 
@@ -1062,7 +1061,9 @@ io_af_xdp_queue_destroy(io_af_xdp_queue_s *q)
         io_af_xdp_umem_delete(q);
     }
     free(q->tx_free);
-    free(q->umem_area);
+    if(q->umem_area) {
+        munmap(q->umem_area, q->umem_size);
+    }
     free(q);
 }
 
@@ -1481,7 +1482,6 @@ io_af_xdp_queue_create(bbl_interface_s *interface, uint32_t queue_id, io_af_xdp_
     struct xsk_ring_cons *rx_ring;
     struct xsk_ring_prod *tx_ring;
     struct timespec retry_delay = {.tv_sec = 0, .tv_nsec = AF_XDP_BIND_RETRY_NS};
-    uint32_t page_size = getpagesize();
     bool want_rx = (qmode != AF_XDP_Q_TX_ONLY);
     bool want_tx = (qmode != AF_XDP_Q_RX_ONLY);
     uint32_t retries = 0;
@@ -1505,7 +1505,12 @@ io_af_xdp_queue_create(bbl_interface_s *interface, uint32_t queue_id, io_af_xdp_
     q->qmode = qmode;
 
     q->umem_size = (uint64_t)(q->rx_frames + q->tx_frames) * q->frame_size;
-    if(posix_memalign(&q->umem_area, page_size, q->umem_size) != 0 || !q->umem_area) {
+    /* A fresh mapping, unlike recycled heap memory, has no pages until
+     * XDP_UMEM_REG pins them, so they are placed by the memory policy
+     * of the interface setup (see io_interface_numa_prefer()). */
+    q->umem_area = mmap(NULL, q->umem_size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+    if(q->umem_area == MAP_FAILED) {
+        q->umem_area = NULL;
         LOG(ERROR, "AF_XDP: failed to allocate %lu byte UMEM for interface %s queue %u\n",
             (unsigned long)q->umem_size, interface->name, queue_id);
         io_af_xdp_queue_destroy(q);
@@ -2127,44 +2132,8 @@ io_af_xdp_rx_io_add(bbl_interface_s *interface, io_af_xdp_queue_s *q, int id, ti
     return true;
 }
 
-/*
- * The UMEM pages (pinned by XDP_UMEM_REG) and the kernel XSK rings are
- * allocated during the interface setup by the main thread, which is not
- * pinned yet. Without a policy they land on whatever NUMA node the main
- * thread happens to run on. On a remote node, the per-packet copy into
- * the UMEM (generic mode) and the RX thread reads cross the socket
- * interconnect, which measurably lowers the single-queue RX capacity.
- */
-static bool
-io_af_xdp_numa_prefer(bbl_interface_s *interface)
-{
-    unsigned long nodemask[16] = {0};
-    const int bits = sizeof(unsigned long) * 8;
-    char path[256];
-    FILE *f;
-    int node = -1;
-
-    snprintf(path, sizeof(path), "/sys/class/net/%s/device/numa_node", interface->name);
-    f = fopen(path, "r");
-    if(!f) return false;
-    if(fscanf(f, "%d", &node) != 1) node = -1;
-    fclose(f);
-    if(node < 0 || node >= (int)(sizeof(nodemask) * 8)) return false;
-
-    nodemask[node / bits] = 1UL << (node % bits);
-    /* The kernel interprets maxnode as number of bits + 1. */
-    if(syscall(SYS_set_mempolicy, MPOL_PREFERRED, nodemask, sizeof(nodemask) * 8 + 1) != 0) {
-        LOG(INFO, "AF_XDP: failed to prefer NUMA node %d for interface %s (%s)\n",
-            node, interface->name, strerror(errno));
-        return false;
-    }
-    LOG(INFO, "AF_XDP: allocating UMEM and rings of interface %s on NUMA node %d\n",
-        interface->name, node);
-    return true;
-}
-
-static bool
-io_af_xdp_interface_setup(bbl_interface_s *interface)
+bool
+io_af_xdp_interface_init(bbl_interface_s *interface)
 {
     bbl_link_config_s *config = interface->config;
 
@@ -2267,18 +2236,6 @@ io_af_xdp_interface_setup(bbl_interface_s *interface)
         }
     }
     return true;
-}
-
-bool
-io_af_xdp_interface_init(bbl_interface_s *interface)
-{
-    bool numa = io_af_xdp_numa_prefer(interface);
-    bool ok = io_af_xdp_interface_setup(interface);
-
-    if(numa && syscall(SYS_set_mempolicy, MPOL_DEFAULT, NULL, 0) != 0) {
-        LOG(INFO, "AF_XDP: failed to reset NUMA memory policy (%s)\n", strerror(errno));
-    }
-    return ok;
 }
 
 void

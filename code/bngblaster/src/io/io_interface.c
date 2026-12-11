@@ -9,6 +9,8 @@
 #include "io.h"
 #include "ifaddrs.h"
 #include <dirent.h>
+#include <linux/mempolicy.h>
+#include <sys/syscall.h>
 
 static bool
 read_first_line(const char *path, char *buf, size_t len)
@@ -322,6 +324,73 @@ filter_allowed_cpus(uint16_t *cpuset, uint16_t count)
     return allowed;
 }
 
+/* NUMA node of the interface's device, or -1 if unknown (e.g. virtual interfaces). */
+static int
+io_interface_numa_node(bbl_interface_s *interface)
+{
+    char path[256];
+    char buf[32];
+
+    if(interface->config->io_mode == IO_MODE_DPDK) {
+        snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/numa_node", interface->name);
+    } else {
+        snprintf(path, sizeof(path), "/sys/class/net/%s/device/numa_node", interface->name);
+    }
+    if(read_first_line(path, buf, sizeof(buf))) {
+        return atoi(buf);
+    }
+    return -1;
+}
+
+/*
+ * The kernel allocates the packet rings (PACKET_RX/TX_RING, AF_XDP rings)
+ * and the pinned AF_XDP UMEM pages during the interface setup, in the
+ * context of the main thread, which is not pinned. Without a policy they
+ * land on whatever NUMA node the main thread happens to run on, so that
+ * NIC DMA and RX/TX threads access them across the socket interconnect.
+ * Prefer the interface's NUMA node for the setup, unless a memory policy
+ * was set by the user (e.g. numactl). DPDK places its memory explicitly.
+ */
+static bool
+io_interface_numa_prefer(bbl_interface_s *interface)
+{
+    unsigned long nodemask[16] = {0};
+    const int bits = sizeof(unsigned long) * 8;
+    int node = interface->numa_node;
+    int mode;
+
+    if(node < 0 || node >= (int)(sizeof(nodemask) * 8)) {
+        return false;
+    }
+    if(syscall(SYS_get_mempolicy, &mode, NULL, 0, NULL, 0) != 0) {
+        return false;
+    }
+    if(mode != MPOL_DEFAULT) {
+        LOG(IO, "Keep user memory policy for interface %s on NUMA node %d\n",
+            interface->name, node);
+        return false;
+    }
+
+    nodemask[node / bits] = 1UL << (node % bits);
+    /* The kernel interprets maxnode as number of bits + 1. */
+    if(syscall(SYS_set_mempolicy, MPOL_PREFERRED, nodemask, sizeof(nodemask) * 8 + 1) != 0) {
+        LOG(INFO, "Failed to prefer NUMA node %d for interface %s (%s)\n",
+            node, interface->name, strerror(errno));
+        return false;
+    }
+    LOG(IO, "Allocate IO memory of interface %s on NUMA node %d\n",
+        interface->name, node);
+    return true;
+}
+
+static void
+io_interface_numa_reset()
+{
+    if(syscall(SYS_set_mempolicy, MPOL_DEFAULT, NULL, 0) != 0) {
+        LOG(INFO, "Failed to reset NUMA memory policy (%s)\n", strerror(errno));
+    }
+}
+
 bool
 io_interface_init_topology(bbl_interface_s *interface, int numa_node_hint)
 {
@@ -336,17 +405,8 @@ io_interface_init_topology(bbl_interface_s *interface, int numa_node_hint)
 
     if(numa_node_hint >= 0) {
         numa_node = numa_node_hint;
-    }
-
-    if(numa_node < 0) {
-        if(interface->config->io_mode == IO_MODE_DPDK) {
-            snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/numa_node", interface->name);
-        } else {
-            snprintf(path, sizeof(path), "/sys/class/net/%s/device/numa_node", interface->name);
-        }
-        if(read_first_line(path, buf, sizeof(buf))) {
-            numa_node = atoi(buf);
-        }
+    } else {
+        numa_node = io_interface_numa_node(interface);
     }
 
     if(interface->config->io_mode == IO_MODE_DPDK) {
@@ -631,10 +691,35 @@ address_warning(bbl_interface_s *interface)
  *
  * @param interface interface.
  */
+static bool
+io_interface_init_kernel_io(bbl_interface_s *interface)
+{
+    if(interface->config->io_mode == IO_MODE_AF_XDP) {
+#ifdef BNGBLASTER_AF_XDP
+        if(!io_af_xdp_interface_init(interface)) {
+            return false;
+        }
+        /* Changing the number of queues resets SR-IOV VFs (e.g. iavf),
+         * which clears promiscuous mode in hardware. Enable it only after
+         * the AF_XDP setup, so the driver applies it to the reset VF. */
+        return set_promisc(interface);
+#else
+        LOG(ERROR, "IO mode af_xdp requested for interface %s but BNG Blaster "
+            "was built without AF_XDP support\n", interface->name);
+        return false;
+#endif
+    }
+    return set_promisc(interface) &&
+           io_interface_init_rx(interface) &&
+           io_interface_init_tx(interface);
+}
+
 bool
 io_interface_init(bbl_interface_s *interface)
 {
     bbl_link_config_s *config = interface->config;
+    bool numa;
+    bool ok;
 
 #ifdef BNGBLASTER_DPDK
     if(config->io_mode == IO_MODE_DPDK) {
@@ -653,9 +738,10 @@ io_interface_init(bbl_interface_s *interface)
         if(!set_kernel_info(interface)) {
             return false;
         }
+        interface->numa_node = io_interface_numa_node(interface);
         if((config->rx_auto_cpuset && !config->rx_cpuset_count) ||
            (config->tx_auto_cpuset && !config->tx_cpuset_count)) {
-            if(!io_interface_init_topology(interface, -2)) {
+            if(!io_interface_init_topology(interface, interface->numa_node)) {
                 LOG(ERROR, "Failed to discover local CPU topology for interface %s\n", interface->name);
                 return false;
             }
@@ -663,32 +749,13 @@ io_interface_init(bbl_interface_s *interface)
         if(*(uint32_t*)config->mac) {
             memcpy(interface->mac, config->mac, ETH_ADDR_LEN);
         }
-        if(config->io_mode == IO_MODE_AF_XDP) {
-#ifdef BNGBLASTER_AF_XDP
-            if(!io_af_xdp_interface_init(interface)) {
-                return false;
-            }
-            /* Changing the number of queues resets SR-IOV VFs (e.g. iavf),
-             * which clears promiscuous mode in hardware. Enable it only after
-             * the AF_XDP setup, so the driver applies it to the reset VF. */
-            if(!set_promisc(interface)) {
-                return false;
-            }
-#else
-            LOG(ERROR, "IO mode af_xdp requested for interface %s but BNG Blaster "
-                "was built without AF_XDP support\n", interface->name);
+        numa = io_interface_numa_prefer(interface);
+        ok = io_interface_init_kernel_io(interface);
+        if(numa) {
+            io_interface_numa_reset();
+        }
+        if(!ok) {
             return false;
-#endif
-        } else {
-            if(!set_promisc(interface)) {
-                return false;
-            }
-            if(!io_interface_init_rx(interface)) {
-                return false;
-            }
-            if(!io_interface_init_tx(interface)) {
-                return false;
-            }
         }
         io_interface_link_status(interface);
         timer_add_periodic(&g_ctx->timer_root, &interface->io.link_job, "Link", 0, MSEC100,
