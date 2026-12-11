@@ -643,6 +643,28 @@ irq_banned_by_us(unsigned int number)
 }
 
 /**
+ * Append text to an irqbalance command if it fits completely.
+ *
+ * @param cmd command (NUL terminated)
+ * @param size size of the command buffer
+ * @param pos length of the command, updated if appended
+ * @param text text to append
+ * @return true if appended, false if the command is unchanged
+ */
+static bool
+irqbalance_cmd_append(char *cmd, size_t size, size_t *pos, const char *text)
+{
+    size_t len = strlen(text);
+
+    if(*pos + len >= size) {
+        return false;
+    }
+    memcpy(cmd + *pos, text, len + 1);
+    *pos += len;
+    return true;
+}
+
+/**
  * Ban (or unban) the pinned interrupts in irqbalance, which would move
  * them otherwise. The ban list of irqbalance is replaced by the command,
  * so it is merged with the interrupts already banned (e.g. by other
@@ -676,9 +698,10 @@ irq_irqbalance(bool ban)
     bool overflow = false;
     bool delivered = false;
     bool found;
+    bool fits;
+    char text[16];
+    size_t pos = 0;
     int lock;
-    int pos;
-    int len;
 
     if(!irqbalance_socket(path, sizeof(path))) {
         return;
@@ -713,11 +736,12 @@ irq_irqbalance(bool ban)
         sleep = strcmp(token, "SLEEP") == 0;
         next = strcmp(token, "IRQ") == 0;
     }
-    pos = snprintf(cmd, sizeof(cmd), "settings ban irqs");
-    for(i = 0; i < banned_count && pos < (int)sizeof(cmd); i++) {
-        pos += snprintf(cmd + pos, sizeof(cmd) - pos, " %u", banned[i]);
+    fits = irqbalance_cmd_append(cmd, sizeof(cmd), &pos, "settings ban irqs");
+    for(i = 0; i < banned_count && fits; i++) {
+        snprintf(text, sizeof(text), " %u", banned[i]);
+        fits = irqbalance_cmd_append(cmd, sizeof(cmd), &pos, text);
     }
-    if(overflow || pos >= (int)sizeof(cmd)) {
+    if(overflow || !fits) {
         /* The interrupts banned by others do not fit into a command,
          * which must not be written to keep their bans. */
         LOG(INFO, "Warning: Too many interrupts banned in irqbalance (%s) "
@@ -736,13 +760,12 @@ irq_irqbalance(bool ban)
             if(found || !irq->info.irq) {
                 continue;
             }
-            len = snprintf(cmd + pos, sizeof(cmd) - pos, " %u", irq->info.irq);
-            if(pos + len >= (int)sizeof(cmd) || banned_count >= IO_IRQ_IRQBALANCE_MAX) {
-                cmd[pos] = 0;
+            snprintf(text, sizeof(text), " %u", irq->info.irq);
+            if(banned_count >= IO_IRQ_IRQBALANCE_MAX ||
+               !irqbalance_cmd_append(cmd, sizeof(cmd), &pos, text)) {
                 skipped++;
                 continue;
             }
-            pos += len;
             banned[banned_count++] = irq->info.irq;
             irq->banned = true;
             added++;
@@ -756,7 +779,7 @@ irq_irqbalance(bool ban)
             goto UNLOCK;
         }
     } else if(!banned_count) {
-        pos += snprintf(cmd + pos, sizeof(cmd) - pos, " NONE");
+        irqbalance_cmd_append(cmd, sizeof(cmd), &pos, " NONE");
     }
     if(!irqbalance_cmd(path, cmd, NULL, 0)) {
         LOG(INFO, "Warning: Failed to %s the pinned interrupts in irqbalance (%s)\n",
