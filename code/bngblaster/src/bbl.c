@@ -1061,6 +1061,7 @@ main(int argc, char *argv[])
     if(!io_thread_start_all()) {
         goto CLEANUP;
     }
+    io_diag_start();
     if(startup_lock >= 0) {
         close(startup_lock);
         startup_lock = -1;

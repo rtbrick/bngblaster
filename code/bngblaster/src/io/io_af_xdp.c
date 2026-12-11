@@ -2248,4 +2248,19 @@ io_af_xdp_set_max_stream_len()
     }
 }
 
+/* UMEM of the queue of an AF_XDP IO handle, see io_diag.c. */
+bool
+io_af_xdp_umem(io_handle_s *io, void **addr, uint64_t *len, bool *copy_mode)
+{
+    io_af_xdp_queue_s *q = io->af_xdp_queue;
+
+    if(io->mode != IO_MODE_AF_XDP || !q || !q->umem_area) {
+        return false;
+    }
+    *addr = q->umem_area;
+    *len = q->umem_size;
+    *copy_mode = q->copy_mode;
+    return true;
+}
+
 #endif
