@@ -686,11 +686,6 @@ address_warning(bbl_interface_s *interface)
     freeifaddrs(ifaddr);
 }
 
-/**
- * io_interface_init
- *
- * @param interface interface.
- */
 static bool
 io_interface_init_kernel_io(bbl_interface_s *interface)
 {
@@ -714,6 +709,11 @@ io_interface_init_kernel_io(bbl_interface_s *interface)
            io_interface_init_tx(interface);
 }
 
+/**
+ * io_interface_init
+ *
+ * @param interface interface.
+ */
 bool
 io_interface_init(bbl_interface_s *interface)
 {
