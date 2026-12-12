@@ -59,6 +59,7 @@ typedef struct io_diag_interface_ {
     bbl_interface_s *interface;
     io_diag_irq_s *irqs;
     uint16_t irq_count;
+    bool no_device; /* virtual interface without hardware interrupts */
     io_diag_ethtool_s *nic;
     io_diag_ethtool_s *pf; /* physical function of an SR-IOV VF */
 #ifdef BNGBLASTER_DPDK
@@ -259,6 +260,10 @@ diag_irq_discover(io_diag_interface_s *diag)
     io_irq_info_s *info = NULL;
     uint16_t count, i;
 
+    if(!io_irq_has_device(diag->interface)) {
+        diag->no_device = true;
+        return;
+    }
     count = io_irq_discover(diag->interface, &info);
     diag->irqs = count ? calloc(count, sizeof(io_diag_irq_s)) : NULL;
     if(diag->irqs) {
@@ -527,9 +532,9 @@ diag_io_placement(io_diag_interface_s *diag, io_handle_s *io, int main_cpu)
     for(i = 0; i < diag->irq_count; i++) {
         irq = &diag->irqs[i];
         if(io_irq_io_queue(io, irq->queue)) {
-            LOG(IO, "IO diag interface %s %s %d: IRQ %u (queue %d) on CPU %s (%s to the %s)\n",
+            LOG(IO, "IO diag interface %s %s %d: IRQ %u (queue %d) on CPU %s (%s on CPU %d: %s)\n",
                 interface->name, dir, io->id, irq->irq, irq->queue, irq->cpus,
-                diag_cpu_relation(irq->cpu, cpu), io->thread ? "thread" : "main thread");
+                io->thread ? "thread" : "main thread", cpu, diag_cpu_relation(irq->cpu, cpu));
         }
     }
     diag_io_memory(io, dir);
@@ -555,9 +560,15 @@ diag_log_placement(io_diag_interface_s *diag, int main_cpu)
     io_handle_s *io;
     uint16_t i;
 
-    LOG(IO, "IO diag interface %s: io-mode %s, NUMA node %d, %u interrupts, main thread on CPU %d\n",
-        interface->name, diag_io_mode(interface->config->io_mode),
-        interface->numa_node, diag->irq_count, main_cpu);
+    if(diag->no_device) {
+        LOG(IO, "IO diag interface %s: io-mode %s, NUMA node %d, no device with interrupts, "
+            "main thread on CPU %d\n", interface->name, diag_io_mode(interface->config->io_mode),
+            interface->numa_node, main_cpu);
+    } else {
+        LOG(IO, "IO diag interface %s: io-mode %s, NUMA node %d, %u interrupts, main thread on CPU %d\n",
+            interface->name, diag_io_mode(interface->config->io_mode),
+            interface->numa_node, diag->irq_count, main_cpu);
+    }
     for(i = 0; i < diag->irq_count; i++) {
         LOG(IO, "IO diag interface %s IRQ %u (%s): queue %d on CPU %s (NUMA node %d)\n",
             interface->name, diag->irqs[i].irq, diag->irqs[i].name, diag->irqs[i].queue,

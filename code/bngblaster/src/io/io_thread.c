@@ -920,9 +920,11 @@ io_thread_set_affinity_all()
         if(thread->set_cpu_affinity &&
            thread->selected_cpu < CPU_SETSIZE && irq_cpus[thread->selected_cpu]) {
             LOG(INFO, "Warning: %s thread of interface %s runs on CPU %d which handles NIC interrupts, "
-                "this may limit the throughput (see /proc/interrupts)\n",
+                "this may limit the throughput (see /proc/interrupts%s)\n",
                 thread->io->direction == IO_INGRESS ? "RX" : "TX",
-                thread->io->interface->name, thread->selected_cpu);
+                thread->io->interface->name, thread->selected_cpu,
+                (thread->io->interface->config &&
+                 thread->io->interface->config->irq_auto_affinity) ? "" : " and irq-auto-affinity");
         }
         thread = thread->next;
     }

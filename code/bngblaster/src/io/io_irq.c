@@ -21,7 +21,6 @@
 #include "io.h"
 #include <dirent.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -198,6 +197,23 @@ irq_action(const char *irq, const char *filter, char *name, size_t len)
     }
     closedir(dir);
     return found;
+}
+
+/**
+ * Check if the interface has a device (physical NIC, SR-IOV VF, virtio),
+ * which is required for hardware interrupts. Virtual interfaces like
+ * veth, macvlan, ipvlan, bridge, tap, bond or VLAN have no device.
+ *
+ * @param interface interface
+ * @return true if /sys/class/net/<interface>/device exists
+ */
+bool
+io_irq_has_device(bbl_interface_s *interface)
+{
+    char path[512];
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/device", interface->name);
+    return access(path, F_OK) == 0;
 }
 
 /**
@@ -389,11 +405,27 @@ irq_affinity_writable(unsigned int irq)
     return writable == 1;
 }
 
+static bool
+irq_cpu_local(bbl_interface_s *interface, int cpu)
+{
+    uint16_t i;
+
+    for(i = 0; i < interface->local_cpuset_count; i++) {
+        if(interface->local_cpuset[i] == cpu) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * Select an interrupt CPU of this instance for the interrupts of a
- * thread if no other CPU is free, preferring a CPU sharing the L3 cache
- * with the thread. Sharing the CPU with the interrupts of other threads
- * is better than leaving the interrupts on the CPUs of polling threads.
+ * thread if no other CPU is free. The CPUs of the interrupts of the
+ * same interface are preferred, followed by the CPUs of the interrupts
+ * of other interfaces local to the interface, each preferring a CPU
+ * sharing the L3 cache with the thread. Sharing the CPU with the
+ * interrupts of other threads is better than leaving the interrupts on
+ * the CPUs of polling threads.
  *
  * @param interface interface
  * @param thread_cpu CPU of the thread
@@ -404,19 +436,28 @@ irq_share_cpu(bbl_interface_s *interface, int thread_cpu)
 {
     io_irq_s *irq;
     int cpu = -1;
+    int pass;
 
-    for(irq = g_io_irqs; irq; irq = irq->next) {
-        if(irq->interface != interface) {
-            continue;
+    for(pass = 0; pass < 2; pass++) {
+        for(irq = g_io_irqs; irq; irq = irq->next) {
+            if(pass == 0 && irq->interface != interface) {
+                continue;
+            }
+            if(pass == 1 && (irq->interface == interface || !irq_cpu_local(interface, irq->cpu))) {
+                continue;
+            }
+            if(io_irq_cpu_shares(thread_cpu, "cache/index3/shared_cpu_list", irq->cpu)) {
+                return irq->cpu;
+            }
+            if(cpu < 0) {
+                cpu = irq->cpu;
+            }
         }
-        if(io_irq_cpu_shares(thread_cpu, "cache/index3/shared_cpu_list", irq->cpu)) {
-            return irq->cpu;
-        }
-        if(cpu < 0) {
-            cpu = irq->cpu;
+        if(cpu >= 0) {
+            return cpu;
         }
     }
-    return cpu;
+    return -1;
 }
 
 /**
@@ -454,6 +495,14 @@ io_irq_auto_affinity(io_thread_s *thread)
         return;
     }
     if(tx && interface->config->io_mode != IO_MODE_AF_XDP) {
+        return;
+    }
+    if(!io_irq_has_device(interface)) {
+        /* Virtual interfaces (e.g. veth) have no hardware interrupts. */
+        if(!tx && io->id == 0) {
+            LOG(IO, "Interface %s has no device with interrupts, irq-auto-affinity not applied\n",
+                interface->name);
+        }
         return;
     }
     if(!thread->set_cpu_affinity || thread->selected_cpu < 0 || thread->selected_cpu >= CPU_SETSIZE) {
@@ -506,6 +555,18 @@ io_irq_auto_affinity(io_thread_s *thread)
     free(irqs);
 }
 
+/* Check if the process is irqbalance. Sockets of an irqbalance not shut
+ * down cleanly remain and their PID may be reused by another process. */
+static bool
+irqbalance_running(int pid)
+{
+    char path[64];
+    char comm[32];
+
+    snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+    return irq_read_line(path, comm, sizeof(comm)) && strcmp(comm, "irqbalance") == 0;
+}
+
 /* Find the socket of a running irqbalance (/run/irqbalance/irqbalance<PID>.sock). */
 static bool
 irqbalance_socket(char *path, size_t len)
@@ -526,7 +587,7 @@ irqbalance_socket(char *path, size_t len)
            !n || entry->d_name[n] != '\0') {
             continue;
         }
-        if(kill(pid, 0) == 0 || errno == EPERM) {
+        if(pid > 0 && irqbalance_running(pid)) {
             snprintf(path, len, IO_IRQ_IRQBALANCE_DIR "/%s", entry->d_name);
             found = true;
             break;

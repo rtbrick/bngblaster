@@ -19,6 +19,9 @@ io_irq_cpu_shares(int cpu, const char *leaf, int other);
 int
 io_irq_queue(const char *name);
 
+bool
+io_irq_has_device(bbl_interface_s *interface);
+
 uint16_t
 io_irq_discover(bbl_interface_s *interface, io_irq_info_s **irqs);
 
