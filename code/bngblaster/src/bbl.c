@@ -1061,6 +1061,7 @@ main(int argc, char *argv[])
     if(!io_thread_start_all()) {
         goto CLEANUP;
     }
+    io_diag_start();
     if(startup_lock >= 0) {
         close(startup_lock);
         startup_lock = -1;
@@ -1133,6 +1134,8 @@ CLEANUP:
     if(startup_lock >= 0) {
         close(startup_lock);
     }
+    io_diag_stop();
+    io_irq_restore();
 #ifdef BNGBLASTER_AF_XDP
     if(!io_af_xdp_cleanup()) {
         exit_status = 1;
