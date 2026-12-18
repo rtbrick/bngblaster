@@ -129,11 +129,9 @@ bfd_session_timers_update(bfd_session_s *session)
 {
     uint32_t tx_interval = session->tx_interval;
     uint32_t remote_min_tx = session->remote_min_tx ? session->remote_min_tx : 1;
-    uint64_t detect_time;
 
     session->tx_interval = bfd_max(session->active_min_tx, session->remote_min_rx);
-    detect_time = (uint64_t)session->remote_multiplier * bfd_max(session->active_min_rx, remote_min_tx);
-    session->detect_time = detect_time > UINT32_MAX ? UINT32_MAX : detect_time;
+    session->detect_time = (uint64_t)session->remote_multiplier * bfd_max(session->active_min_rx, remote_min_tx);
     if(session->tx_interval < tx_interval && session->tx_timer) {
         /* Do not wait for the previous (longer) interval. */
         bfd_tx_schedule(session);
@@ -347,7 +345,7 @@ bfd_tx_job(timer_s *timer)
 static void
 bfd_detect_start(bfd_session_s *session)
 {
-    uint64_t nsec = (uint64_t)session->detect_time * 1000;
+    uint64_t nsec = session->detect_time * 1000;
     if(!nsec) return;
     timer_add(&g_ctx->timer_root, &session->detect_timer, "BFD DETECT",
               nsec / SEC, nsec % SEC, session, &bfd_detect_job);

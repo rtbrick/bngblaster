@@ -169,7 +169,7 @@ struct bfd_session_ {
     uint8_t  remote_multiplier;
 
     uint32_t tx_interval; /* negotiated TX interval (us) */
-    uint32_t detect_time; /* detection time (us) */
+    uint64_t detect_time; /* detection time (us) */
 
     bool poll; /* poll sequence in progress */
     bool final; /* send final */
