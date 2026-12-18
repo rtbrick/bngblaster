@@ -323,7 +323,8 @@ bfd_tx_schedule(bfd_session_s *session)
     } else {
         nsec = (uint64_t)interval * (750 + (250 * step) / BFD_JITTER_STEPS);
     }
-    if(nsec < MSEC) nsec = MSEC;
+    /* No lower bound needed, the local desired min TX
+     * interval is at least 1 ms (750 us with jitter). */
     timer_add(&g_ctx->timer_root, &session->tx_timer, "BFD TX",
               nsec / SEC, nsec % SEC, session, &bfd_tx_job);
 }
