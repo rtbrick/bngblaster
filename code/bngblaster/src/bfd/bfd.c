@@ -766,11 +766,9 @@ bfd_session_update(bfd_session_s *session, uint32_t tx_interval, uint32_t rx_int
         session->config_rx_interval/1000, session->multiplier);
 
     if(session->state == BFD_STATE_UP) {
+        /* The poll bit is set on the scheduled periodic packets,
+         * no additional packets are sent (RFC 5880 6.5). */
         bfd_session_poll_start(session, session->config_tx_interval, session->config_rx_interval);
-        /* Start poll sequence immediately. */
-        if(bfd_session_tx_allowed(session)) {
-            bfd_session_send(session, false);
-        }
     } else {
         bfd_session_slow(session);
         bfd_session_timers_update(session);
