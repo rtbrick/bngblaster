@@ -122,8 +122,10 @@ def adjacency_up(bbl, level="L2"):
 def test_p2p_three_way(setup):
     """RFC 5303 section 3.2: a neighbor reporting up while the local state
     is down does not bring the adjacency up. The extended TLV with the
-    neighbor system-id is sent once the neighbor is known (section 3.1),
-    a neighbor reporting another system resets the adjacency (3.3)."""
+    neighbor system-id is sent once the neighbor is known (section 3.1).
+    Hellos with an invalid state or reporting another system or circuit
+    as neighbor are discarded (section 3.2), a neighbor reporting down
+    resets the adjacency."""
     bbl, peer = setup()
     peer.send(peer.p2p_hello(ip.P2P_UP, hold=600))
     hellos = peer.recv(3, is_p2p_hello)
@@ -141,8 +143,17 @@ def test_p2p_three_way(setup):
     assert peer.wait(5, lambda p: is_p2p_hello(p) and p2p_state(p)[0] == ip.P2P_UP)
     wait_until(lambda: adjacency_up(bbl), 5, message="adjacency up")
 
-    peer.send(peer.p2p_hello(ip.P2P_UP, neighbor=ip.system_id("1921.6800.9999"),
-                             neighbor_circuit=circuit, hold=600))
+    for hello in (peer.p2p_hello(ip.P2P_DOWN, neighbor=ip.system_id("1921.6800.9999"),
+                                 neighbor_circuit=circuit, hold=600),
+                  peer.p2p_hello(ip.P2P_DOWN, neighbor=BBL_SYSID,
+                                 neighbor_circuit=circuit + 1, hold=600),
+                  peer.p2p_hello(3, neighbor=BBL_SYSID, neighbor_circuit=circuit, hold=600)):
+        peer.send(hello)
+        hellos = peer.recv(2, is_p2p_hello)
+        assert hellos and all(p2p_state(p)[0] == ip.P2P_UP for p in hellos)
+        assert adjacency_up(bbl)
+
+    peer.send(peer.p2p_hello(ip.P2P_DOWN, hold=600))
     assert peer.wait(5, lambda p: is_p2p_hello(p) and p2p_state(p)[0] == ip.P2P_INIT)
     wait_until(lambda: not adjacency_up(bbl), 5, message="adjacency down")
 

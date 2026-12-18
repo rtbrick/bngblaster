@@ -156,6 +156,8 @@ isis_p2p_hello_handler_rx(bbl_network_interface_s *interface, bbl_ethernet_heade
     uint8_t received_state = ISIS_P2P_ADJACENCY_STATE_UP;
     uint8_t state;
     bool three_way = false;
+    bool ext_circuit_id_valid = false;
+    uint32_t ext_circuit_id = 0;
     uint8_t *system_id;
 
     if(!adjacency_p2p) {
@@ -192,6 +194,33 @@ isis_p2p_hello_handler_rx(bbl_network_interface_s *interface, bbl_ethernet_heade
         LOG(ISIS, "ISIS RX P2P-Hello with own system-id on interface %s\n", interface->name);
         return;
     }
+
+    tlv = isis_pdu_first_tlv(pdu);
+    while(tlv) {
+        if(tlv->type == ISIS_TLV_P2P_ADJACENCY_STATE && tlv->len >= 1) {
+            three_way = true;
+            received_state = tlv->value[0];
+            if(received_state > ISIS_P2P_ADJACENCY_STATE_DOWN) {
+                LOG(ISIS, "ISIS RX P2P-Hello with invalid adjacency state %u on interface %s\n",
+                    received_state, interface->name);
+                return;
+            }
+            if(tlv->len >= 5) {
+                ext_circuit_id = be32toh(*(uint32_t*)&tlv->value[1]);
+                ext_circuit_id_valid = true;
+            }
+            /* Hellos reporting another system or circuit as neighbor
+             * are discarded (RFC 5303 section 3.2). */
+            if((tlv->len >= 11 && memcmp(&tlv->value[5], config->system_id, ISIS_SYSTEM_ID_LEN) != 0) ||
+               (tlv->len >= 15 && be32toh(*(uint32_t*)&tlv->value[11]) != interface->vlindex)) {
+                LOG(ISIS, "ISIS RX P2P-Hello for another neighbor on interface %s\n", interface->name);
+                return;
+            }
+            break;
+        }
+        tlv = isis_pdu_next_tlv(pdu);
+    }
+
     if(peer->state != ISIS_PEER_STATE_DOWN &&
        memcmp(peer->system_id, system_id, ISIS_SYSTEM_ID_LEN) != 0) {
         /* The system-id of the neighbor has changed, so the
@@ -205,26 +234,9 @@ isis_p2p_hello_handler_rx(bbl_network_interface_s *interface, bbl_ethernet_heade
 
     memcpy(peer->mac, eth->src, ETH_ADDR_LEN);
     isis_peer_update(peer, pdu);
-
-    tlv = isis_pdu_first_tlv(pdu);
-    while(tlv) {
-        if(tlv->type == ISIS_TLV_P2P_ADJACENCY_STATE && tlv->len >= 1) {
-            three_way = true;
-            received_state = tlv->value[0];
-            if(tlv->len >= 5) {
-                peer->ext_circuit_id = be32toh(*(uint32_t*)&tlv->value[1]);
-                peer->ext_circuit_id_valid = true;
-            }
-            /* The neighbor reports another system or circuit (RFC 5303 section 3.3). */
-            if(tlv->len >= 11 && memcmp(&tlv->value[5], config->system_id, ISIS_SYSTEM_ID_LEN) != 0) {
-                received_state = ISIS_P2P_ADJACENCY_STATE_DOWN;
-            }
-            if(tlv->len >= 15 && be32toh(*(uint32_t*)&tlv->value[11]) != interface->vlindex) {
-                received_state = ISIS_P2P_ADJACENCY_STATE_DOWN;
-            }
-            break;
-        }
-        tlv = isis_pdu_next_tlv(pdu);
+    if(ext_circuit_id_valid) {
+        peer->ext_circuit_id = ext_circuit_id;
+        peer->ext_circuit_id_valid = true;
     }
 
     if(!three_way) {
