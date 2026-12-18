@@ -145,6 +145,10 @@ Functional tests over veth pairs between network namespaces:
   slow start, poll sequence, authentication, AdminDown, detection timeout,
   teardown, passive mode, control commands, 1000 sessions at 100 ms, BFD
   for link and targeted LDP and invalid BFD configurations (`test_bfd_bbl.py`)
+* BFD against a scripted peer requesting demand mode: no periodic packets
+  while demand mode is active, polls of the peer answered with final, own
+  poll sequence in demand mode, demand bit ignored until both systems are
+  up (`test_bfd_demand.py`, `bfd_peer.py`)
 
 Each test creates two namespaces `bbl-it-<n>-a` and `bbl-it-<n>-b`
 connected by a veth pair. Configs, logs, pcaps and JSON reports of all
