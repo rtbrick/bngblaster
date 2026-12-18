@@ -282,6 +282,7 @@ typedef struct bbl_link_config_
     uint8_t rx_threads;
     bool tx_auto_cpuset;
     bool rx_auto_cpuset;
+    bool irq_auto_affinity;
 
     uint16_t *tx_cpuset;
     uint16_t  tx_cpuset_count;

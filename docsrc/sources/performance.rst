@@ -30,7 +30,9 @@ stream statistics of the BNG Blaster, and in the NIC counters
 3. Add RX threads only as long as the per-queue counters show that the traffic is
    distributed over the corresponding queues.
 4. Pin the threads to CPUs of the NUMA node of the NIC, away from the CPUs
-   handling the NIC interrupts (:ref:`NUMA and CPU Pinning <cpu-pinning>`).
+   handling the NIC interrupts (:ref:`NUMA and CPU Pinning <cpu-pinning>`),
+   for example with ``rx-auto-cpuset`` and ``tx-auto-cpuset`` together with
+   ``irq-auto-affinity`` (:ref:`Interrupts <interrupts>`).
 5. Increase the :ref:`NIC RX ring <nic-rx-ring>`.
 6. Check the :ref:`server settings <server-settings>`: BIOS power profile, CPU
    frequency scaling, IOMMU mode, PCIe slot and interrupt placement.
@@ -534,6 +536,93 @@ interrupts of the busy queues to CPUs without busy BNG Blaster threads.
     systemctl stop irqbalance
     grep <interface> /proc/interrupts
     echo <cpu> > /proc/irq/<irq>/smp_affinity_list
+
+The best CPU for the interrupt of a queue is not just any CPU without a busy
+BNG Blaster thread. The kernel copies the received packets (AF_XDP in copy mode,
+``packet_mmap``) on this CPU and the RX thread reads them on its CPU, so both
+exchange the packets and ring indices via their caches. On an AMD EPYC
+(L3 cache shared by 4 cores), a single AF_XDP queue with PPPoE traffic
+received about 950k pps without loss if the interrupt was on another core
+sharing the L3 cache with the RX thread. On a CPU of another L3 cache, the
+same queue received only about 900k pps and on the SMT sibling of the RX
+thread about 815k pps, with the remaining packets dropped by the NIC
+(``rx_discards``).
+
+With ``irq-auto-affinity``, BNG Blaster pins the interrupts of the queues of
+each RX thread and each AF_XDP TX thread to such a CPU before the threads are
+started. This is disabled by default and applies to the threads pinned to a
+CPU (``rx-cpuset``, ``tx-cpuset``, ``rx-auto-cpuset`` or ``tx-auto-cpuset``).
+Enable it together with ``rx-auto-cpuset`` and ``tx-auto-cpuset`` for tests
+with high packet rates per queue, where the placement of the interrupts limits
+the throughput, for example with AF_XDP and a single queue (PPPoE). The benefit
+is smaller with ``packet_mmap``, where the kernel spreads the packets over the
+RX threads by flow hash. The interrupts of each thread use an additional CPU,
+if one remains after the CPU placement of all threads:
+
+* The CPU shares the L3 cache with the thread, but is neither the CPU of the
+  thread nor its SMT sibling, on a core without other threads. If no such CPU
+  is free, a free core of another L3 cache local to the interface is preferred
+  to the SMT sibling of another busy polling thread, followed by any other free
+  CPU local to the interface.
+* The CPUs of the interrupts are selected after the CPUs of all threads and
+  the main thread, so the threads are not placed worse. If no CPU remains, the
+  interrupts share the CPU of the interrupts of another thread of the interface,
+  otherwise of another interface of this instance local to the interface (each
+  preferring a CPU sharing the L3 cache with the thread), or, if none, stay
+  where they are. The CPU is reserved like the CPU of a thread, so it is skipped
+  by the automatic CPU placement of other instances.
+* With AF_XDP, these are the interrupts of the queue of the RX thread and the
+  separate queue of each TX thread, whose interrupt processes the TX completions
+  (and the received packets if the interface has no RSS indirection table). This
+  also keeps ``irqbalance`` from moving these interrupts to the CPUs of polling
+  threads. With ``packet_mmap`` and ``raw``, the kernel distributes the
+  received packets over the RX threads by flow hash (fanout), not by queue, so a
+  queue is not read by a single RX thread and the cache sharing described above
+  does not apply. The interrupts are only distributed over CPUs next to the RX
+  threads (queue modulo RX threads) to keep them away from the CPUs of the
+  threads. The kernel selects the TX queue per packet, so the interrupts are not
+  pinned for the TX threads.
+* A running ``irqbalance`` is told to ignore the pinned interrupts (ban). The ban
+  list of ``irqbalance`` is merged with the interrupts already banned, serialized
+  between instances with the lock file ``/run/lock/bngblaster_irqbalance.lock``.
+  The interrupts are checked every second and pinned again if moved. After a change
+  of the banned interrupts, ``irqbalance`` doesn't reply for up to twice its
+  sleep interval (default 10 seconds), so the next command (e.g. on exit or by
+  another instance) may wait for ``irqbalance``.
+* ``irqbalance`` accepts commands of up to 500 bytes, which limits the ban list
+  to about 100 interrupts for all instances together. Interrupts beyond this
+  limit are not banned, but pinned again if moved, which is logged only at
+  increasing intervals (moved 1, 2, 4, 8, ... times). Fewer NIC queues
+  (``ethtool -L <interface> combined <n>``) reduce the number of interrupts.
+* The original affinity and the ban list are restored on exit, but not if
+  BNG Blaster is killed.
+
+DPDK polls the queues without interrupts, so ``irq-auto-affinity`` does not
+apply. Virtual interfaces without a device (``/sys/class/net/<interface>/device``),
+like veth, macvlan, ipvlan, bridge, tap, bond or VLAN interfaces, have no
+hardware interrupts and are skipped silently. Changing the interrupt affinity
+and the settings of ``irqbalance`` requires root, the capabilities of
+``setcap`` are not sufficient. Without root, a single warning is logged and no
+CPU is reserved for the interrupts. The placement is
+logged and with ``-l io`` also the relation between the CPU of each interrupt
+and its thread (``same L3 cache``, ``SMT sibling``, ...).
+
+.. code-block:: none
+
+    Interrupt 760 (iavf-eth1-TxRx-0) of interface eth1 pinned to CPU 8 (before 13) for the RX thread on CPU 11
+    Interrupt 762 (iavf-eth1-TxRx-2) of interface eth1 pinned to CPU 14 (before 93) for the TX thread on CPU 12
+
+**Containers:** In an unprivileged container, ``/proc/irq`` is read-only, so
+``irq-auto-affinity`` logs a single warning and has no effect. In a privileged
+container (e.g. containerlab nodes) with a NIC or VF moved into it, the
+interrupt affinity is changed for the whole host. The coordination between
+instances doesn't work across containers in this case unless the host's
+``/run/lock`` and ``/run/irqbalance`` are shared with the containers: otherwise
+instances in different containers may select the same CPUs for the interrupts,
+the pinned interrupts are not banned in the host's ``irqbalance``, and
+the periodic check (every second) competes with ``irqbalance`` moving them.
+Stop ``irqbalance`` on the host or leave ``irq-auto-affinity`` disabled in
+this case.
 
 PCIe
 ~~~~
@@ -1217,8 +1306,9 @@ important. The kernel processing of the received packets of the queue (NAPI)
 took about a third of a CPU core in our tests. If this is the CPU of the RX
 thread of the same queue, both share one core, which increased the loss from
 below 0.5% to up to 21% in our tests. Pin the interrupt of the active queue to
-a CPU without a busy BNG Blaster thread and stop ``irqbalance`` (see
-:ref:`Interrupts <interrupts>`).
+a CPU without a busy BNG Blaster thread sharing the L3 cache with the RX
+thread and stop ``irqbalance``, or use ``rx-auto-cpuset`` with
+``irq-auto-affinity`` (see :ref:`Interrupts <interrupts>`).
 
 **Virtual machines and PCIe:** see :ref:`Server Settings <server-settings>`.
 

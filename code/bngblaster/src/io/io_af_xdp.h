@@ -18,4 +18,7 @@ io_af_xdp_set_max_stream_len();
 bool
 io_af_xdp_cleanup();
 
+bool
+io_af_xdp_umem(io_handle_s *io, void **addr, uint64_t *len, bool *copy_mode);
+
 #endif

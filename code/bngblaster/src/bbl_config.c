@@ -795,6 +795,7 @@ link_add(char *interface_name)
     link_config->rx_threads = g_ctx->config.rx_threads;
     link_config->tx_auto_cpuset = g_ctx->config.tx_auto_cpuset;
     link_config->rx_auto_cpuset = g_ctx->config.rx_auto_cpuset;
+    link_config->irq_auto_affinity = g_ctx->config.irq_auto_affinity;
     link_config->next = g_ctx->config.link_config;
     g_ctx->config.link_config = link_config;
     return true;
@@ -815,6 +816,7 @@ json_parse_link(json_t *link, bbl_link_config_s *link_config)
         "tx-interval","rx-interval", 
         "tx-threads", "rx-threads",
         "tx-auto-cpuset", "rx-auto-cpuset",
+        "irq-auto-affinity",
         "rx-cpuset", "tx-cpuset", 
         "lag-interface", "lacp-priority",
         "loopback-peer", "af-xdp-mode"
@@ -971,6 +973,12 @@ json_parse_link(json_t *link, bbl_link_config_s *link_config)
         link_config->tx_auto_cpuset = json_boolean_value(value);
     } else {
         link_config->tx_auto_cpuset = g_ctx->config.tx_auto_cpuset;
+    }
+    JSON_OBJ_GET_BOOL(link, value, "links", "irq-auto-affinity");
+    if(value) {
+        link_config->irq_auto_affinity = json_boolean_value(value);
+    } else {
+        link_config->irq_auto_affinity = g_ctx->config.irq_auto_affinity;
     }
 
     value = json_object_get(link, "rx-cpuset");
@@ -5896,7 +5904,7 @@ json_parse_config(json_t *root)
             "io-mode", "io-slots", "io-burst", "qdisc-bypass", "jumbo-frames",
             "tx-interval", "rx-interval", "tx-threads", "tun-name",
             "rx-threads", "tx-auto-cpuset", "rx-auto-cpuset",
-            "capture-include-streams", "mac-modifier",
+            "irq-auto-affinity", "capture-include-streams", "mac-modifier",
             "lag", "network", "access", "a10nsp", "links", "a10nsp-dynamic"
         };
         if(!schema_validate(section, "interfaces", schema, 
@@ -5976,6 +5984,10 @@ json_parse_config(json_t *root)
         JSON_OBJ_GET_BOOL(section, value, "interfaces", "rx-auto-cpuset");
         if(value) {
             g_ctx->config.rx_auto_cpuset = json_boolean_value(value);
+        }
+        JSON_OBJ_GET_BOOL(section, value, "interfaces", "irq-auto-affinity");
+        if(value) {
+            g_ctx->config.irq_auto_affinity = json_boolean_value(value);
         }
         JSON_OBJ_GET_BOOL(section, value, "interfaces", "capture-include-streams");
         if(value) {

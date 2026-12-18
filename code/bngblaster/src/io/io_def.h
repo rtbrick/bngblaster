@@ -131,6 +131,12 @@ typedef struct io_handle_ {
         uint64_t dropped;
     } stats;
 
+    /* Previous counters of the IO diagnostics (see io_diag.c). */
+    struct {
+        uint64_t packets;
+        uint64_t kernel[4];
+    } diag;
+
     struct io_handle_ *next;
 } io_handle_s;
 

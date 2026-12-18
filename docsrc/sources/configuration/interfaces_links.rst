@@ -47,6 +47,13 @@ for interface links referenced by interface functions.
 |                                   | | CPUs used by other instances, see                                  |
 |                                   | | :ref:`CPU pinning <cpu-pinning>`.                                  |
 +-----------------------------------+----------------------------------------------------------------------+
+| **irq-auto-affinity**             | | Pin the interrupts of the NIC queues of each RX thread             |
+|                                   | | and AF_XDP TX thread                                               |
+|                                   | | to a free CPU sharing the L3 cache with the thread, but            |
+|                                   | | not its core, and keep them there (irqbalance).                    |
+|                                   | | Default: **interfaces->irq-auto-affinity**                         |
+|                                   | | Requires root, see :ref:`Interrupts <interrupts>`.                 |
++-----------------------------------+----------------------------------------------------------------------+
 | **io-mode**                       | | Overwrite the IO mode.                                             |
 +-----------------------------------+----------------------------------------------------------------------+
 | **io-burst**                      | | Overwrite the IO burst.                                            |

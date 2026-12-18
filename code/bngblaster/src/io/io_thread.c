@@ -552,6 +552,33 @@ io_thread_unlock_cpus()
 }
 
 /**
+ * Check if a CPU is neither used by a thread or an interrupt of this
+ * instance nor by another instance.
+ *
+ * @param cpu CPU
+ * @return true if the CPU is free
+ */
+bool
+io_thread_cpu_free(uint16_t cpu)
+{
+    return cpu < CPU_SETSIZE && !g_io_cpu_reserved[cpu] && !g_io_cpu_users[cpu];
+}
+
+/**
+ * Reserve and lock a CPU for this instance (e.g. for NIC interrupts).
+ *
+ * @param cpu CPU
+ */
+void
+io_thread_cpu_reserve(uint16_t cpu)
+{
+    if(cpu < CPU_SETSIZE) {
+        io_thread_cpu_lock(cpu);
+        g_io_cpu_reserved[cpu] = true;
+    }
+}
+
+/**
  * Select a CPU from the CPUs local to the interface, preferring CPUs
  * which are neither used by other threads of this or other instances
  * nor handling NIC interrupts. If all CPUs are used by other instances,
@@ -872,17 +899,34 @@ io_thread_set_affinity_all()
         if(!thread->set_cpu_affinity && io_thread_auto_affinity(thread, thread->io, irq_cpus)) {
             auto_cpuset = true;
         }
-        if(thread->set_cpu_affinity &&
-           thread->selected_cpu < CPU_SETSIZE && irq_cpus[thread->selected_cpu]) {
-            LOG(INFO, "Warning: %s thread of interface %s runs on CPU %d which handles NIC interrupts, "
-                "this may limit the throughput (see /proc/interrupts)\n",
-                thread->io->direction == IO_INGRESS ? "RX" : "TX",
-                thread->io->interface->name, thread->selected_cpu);
-        }
         thread = thread->next;
     }
     if(auto_cpuset) {
         main_cpu = io_thread_main_select_cpu(irq_cpus);
+    }
+
+    /* The interrupts use only the CPUs remaining after
+     * the CPU placement of all threads. */
+    thread = g_ctx->io_threads;
+    while(thread) {
+        io_irq_auto_affinity(thread);
+        thread = thread->next;
+    }
+    io_irq_apply();
+
+    io_irq_cpus(irq_cpus);
+    thread = g_ctx->io_threads;
+    while(thread) {
+        if(thread->set_cpu_affinity &&
+           thread->selected_cpu < CPU_SETSIZE && irq_cpus[thread->selected_cpu]) {
+            LOG(INFO, "Warning: %s thread of interface %s runs on CPU %d which handles NIC interrupts, "
+                "this may limit the throughput (see /proc/interrupts%s)\n",
+                thread->io->direction == IO_INGRESS ? "RX" : "TX",
+                thread->io->interface->name, thread->selected_cpu,
+                (thread->io->interface->config &&
+                 thread->io->interface->config->irq_auto_affinity) ? "" : " and irq-auto-affinity");
+        }
+        thread = thread->next;
     }
     return main_cpu;
 }

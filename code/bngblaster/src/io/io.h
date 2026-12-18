@@ -24,6 +24,8 @@
 #include "io_interface.h"
 #include "io_thread.h"
 #include "io_capture.h"
+#include "io_irq.h"
+#include "io_diag.h"
 
 #include "io_raw.h"
 #include "io_packet_mmap.h"

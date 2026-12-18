@@ -78,6 +78,11 @@
                     "description": "Automatically pin RX threads to CPUs local to the interface",
                     "default": false
                 },
+                "irq-auto-affinity": {
+                    "type": "boolean",
+                    "description": "Pin the interrupts of the NIC queues of each RX thread and AF_XDP TX thread to a CPU sharing the L3 cache with the thread",
+                    "default": false
+                },
                 "capture-include-streams": {
                     "type": "boolean",
                     "description": "Include traffic streams in the capture",
@@ -2758,6 +2763,10 @@
                     "type": "boolean",
                     "description": "Automatically pin RX threads to CPUs local to this interface",
                     "default": false
+                },
+                "irq-auto-affinity": {
+                    "type": "boolean",
+                    "description": "Pin the interrupts of the NIC queues of each RX thread and AF_XDP TX thread of this interface to a CPU sharing the L3 cache with the thread (default: interfaces->irq-auto-affinity)"
                 },
                 "io-mode": {
                     "type": "string",
