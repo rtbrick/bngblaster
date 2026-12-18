@@ -17,7 +17,11 @@ BFD implementation of the device under test (DUT) and of its failover
 behavior, triggered by disabling BFD sessions or changing timers via
 control commands.
 
-The echo function and demand mode are not supported.
+The echo function is not supported. The BNG Blaster never requests demand
+mode itself, but honors it if requested by the DUT. While demand mode is
+active on the DUT, the BNG Blaster stops sending periodic BFD control
+packets and only answers poll sequences of the DUT or starts its own
+poll sequence after timer changes.
 
 Configuration
 ~~~~~~~~~~~~~

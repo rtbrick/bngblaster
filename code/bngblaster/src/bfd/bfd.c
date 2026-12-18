@@ -2,8 +2,9 @@
  * BNG Blaster (BBL) - BFD Main
  *
  * Bidirectional Forwarding Detection in asynchronous
- * mode without echo function and demand mode for
- * single-hop (RFC 5881) and multi-hop (RFC 5883).
+ * mode without echo function for single-hop (RFC 5881)
+ * and multi-hop (RFC 5883). Demand mode is never requested
+ * but honored if requested by the remote system.
  *
  * BFD runs in the main thread, the TX timer of each session
  * is restarted with jitter after each packet and the detection
@@ -331,7 +332,12 @@ static void
 bfd_tx_job(timer_s *timer)
 {
     bfd_session_s *session = timer->data;
-    if(bfd_session_tx_allowed(session)) {
+    if(session->remote_demand && !session->poll &&
+       session->state == BFD_STATE_UP &&
+       session->remote_state == BFD_STATE_UP) {
+        /* Demand mode is active on the remote system,
+         * no periodic packets (RFC 5880 6.8.7). */
+    } else if(bfd_session_tx_allowed(session)) {
         bfd_session_send(session, false);
     }
     bfd_tx_schedule(session);
